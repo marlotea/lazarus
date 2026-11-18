@@ -1,12 +1,12 @@
 """Preprocessing: bin good units' spikes around one trial event into a time x neuron matrix.
 
-One call per item (session x region) writes both groups of its split:
+One call per model input (an item, session x region, on a set of its trials) writes
 
-    DATA_DIR/preprocess/<hash>/A.npz and B.npz
+    DATA_DIR/preprocess/<hash>.npz
 
-`hash` = SHA-256 of (eid, region, sorted pids, preprocess params, split id), so a run that
-uses the same item, split and params reuses the folder. Each npz holds, per row (one time
-bin of one trial; trials stacked in trial order):
+`hash` = SHA-256 of (eid, region, sorted pids, preprocess params, sorted trial ids), so any
+run, in any comparison, that trains on the same data reuses the file. The npz holds, per row
+(one time bin of one trial; trials stacked in trial order):
 
     X                (n_rows, n_units) float32   spike counts
     trial_index      (n_rows,) int64             IBL trial number
@@ -20,9 +20,9 @@ bin of one trial; trials stacked in trial order):
 
 Runnable without FastAPI:
 
-    from app.pipeline.preprocess import preprocess_item, load_group
-    folder = preprocess_item(eid, "CA1", pids, split_id, group_a, group_b, {"bin_size_ms": 20})
-    data = load_group(folder, "A")
+    from app.pipeline.preprocess import preprocess_item, load_preprocessed
+    path = preprocess_item(eid, "CA1", pids, trial_ids, {"bin_size_ms": 20})
+    data = load_preprocessed(path)
 """
 
 from __future__ import annotations
@@ -31,7 +31,6 @@ import hashlib
 import json
 import logging
 import os
-import shutil
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
@@ -45,7 +44,6 @@ from app.settings import get_settings
 
 log = logging.getLogger(__name__)
 
-GROUPS = ("A", "B")
 WHEEL_FS = 1000  # Hz; wheel position is interpolated onto this grid before the gradient
 
 
@@ -235,9 +233,9 @@ def preprocess_hash(
     region: str,
     pids: Iterable[uuid.UUID | str],
     params: PreprocessParams | Mapping[str, Any],
-    split_id: uuid.UUID | str,
+    trial_ids: Iterable[int],
 ) -> str:
-    """SHA-256 of (eid, region, sorted pids, preprocess params, split id)."""
+    """SHA-256 of (eid, region, sorted pids, preprocess params, sorted trial ids)."""
     if not isinstance(params, PreprocessParams):
         params = PreprocessParams.model_validate(params)
     key = {
@@ -245,7 +243,7 @@ def preprocess_hash(
         "region": region,
         "pids": sorted(str(p) for p in pids),
         "preprocess": params.model_dump(mode="json"),
-        "split_id": str(split_id),
+        "trial_ids": sorted(int(t) for t in trial_ids),
     }
     blob = json.dumps(key, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(blob.encode()).hexdigest()
@@ -255,51 +253,44 @@ def preprocess_item(
     eid: uuid.UUID | str,
     region: str,
     pids: Iterable[uuid.UUID | str],
-    split_id: uuid.UUID | str,
-    group_a: Sequence[int],
-    group_b: Sequence[int],
+    trial_ids: Iterable[int],
     params: PreprocessParams | Mapping[str, Any],
     data_dir: Path | None = None,
 ) -> Path:
-    """Write `A.npz` and `B.npz` for one item and return their folder, reusing it if it
-    already exists. Data comes from IBL, or from the fake recording with IBL_FAKE=1."""
+    """Write the npz of one item on the given trials (stacked in trial order) and return its
+    path, reusing it if it already exists. Data comes from IBL, or from the fake recording
+    with IBL_FAKE=1."""
     if not isinstance(params, PreprocessParams):
         params = PreprocessParams.model_validate(params)
     pids = sorted(str(p) for p in pids)
+    trial_ids = sorted(int(t) for t in trial_ids)
     root = (data_dir or get_settings().data_dir) / "preprocess"
-    folder = root / preprocess_hash(eid, region, pids, params, split_id)
-    if folder.is_dir():
-        log.info("preprocess cache hit %s", folder)
-        return folder
+    path = root / f"{preprocess_hash(eid, region, pids, params, trial_ids)}.npz"
+    if path.is_file():
+        log.info("preprocess cache hit %s", path)
+        return path
 
-    log.info("preprocessing %s %s (pids %s)", eid, region, ", ".join(pids))
+    log.info(
+        "preprocessing %s %s (pids %s, %d trials)", eid, region, ", ".join(pids), len(trial_ids)
+    )
     probes = load_item_units(eid, region, pids)
     behaviour = load_session_behaviour(eid)
     wheel = wheel_velocity(behaviour.wheel_times, behaviour.wheel_position)
+    arrays = build_group(probes, behaviour, trial_ids, params, wheel)
 
     root.mkdir(parents=True, exist_ok=True)
-    tmp = root / f"{folder.name}.tmp-{uuid.uuid4().hex[:8]}"
-    tmp.mkdir()
+    tmp = root / f"{path.stem}.tmp-{uuid.uuid4().hex[:8]}.npz"
     try:
-        for group, ids in zip(GROUPS, (group_a, group_b), strict=True):
-            arrays = build_group(probes, behaviour, ids, params, wheel)
-            np.savez_compressed(tmp / f"{group}.npz", **arrays)
-            log.info("group %s: %d rows x %d units", group, *arrays["X"].shape)
-        try:
-            os.rename(tmp, folder)
-        except OSError:
-            if not folder.is_dir():  # someone else finished first: keep theirs
-                raise
-            shutil.rmtree(tmp, ignore_errors=True)
+        np.savez_compressed(tmp, **arrays)
+        os.replace(tmp, path)  # atomic; a concurrent writer's identical file is fine to replace
     except BaseException:
-        shutil.rmtree(tmp, ignore_errors=True)
+        tmp.unlink(missing_ok=True)
         raise
-    return folder
+    log.info("%d rows x %d units", *arrays["X"].shape)
+    return path
 
 
-def load_group(folder: Path, group: str) -> dict[str, np.ndarray]:
-    """Arrays of one group's npz."""
-    if group not in GROUPS:
-        raise ValueError(f"group must be A or B, got {group!r}")
-    with np.load(folder / f"{group}.npz", allow_pickle=False) as data:
+def load_preprocessed(path: Path) -> dict[str, np.ndarray]:
+    """Arrays of one preprocessed npz."""
+    with np.load(path, allow_pickle=False) as data:
         return {k: data[k] for k in data.files}

@@ -12,7 +12,7 @@ from sqlalchemy import delete, func, select, update
 
 from app import worker
 from app.db import SessionLocal
-from app.ibl.fake import fake_sessions
+from app.ibl.fake import fake_sessions, fake_valid_trials
 from app.models import Experiment, Run, RunOutput
 from app.settings import get_settings
 
@@ -34,21 +34,40 @@ def no_foreign_runs():
         pytest.skip("the database has queued or running runs; the worker tests would claim them")
 
 
+def refs(*regions):
+    return [{"eid": str(S.eid), "region": r} for r in regions]
+
+
+def add_comparison(client, exp_id, body) -> str:
+    res = client.post(f"/api/experiments/{exp_id}/comparisons", json=body)
+    assert res.status_code == 201, res.text
+    return res.json()["id"]
+
+
 @pytest.fixture
 def exp_id(client) -> Iterator[str]:
     res = client.post("/api/experiments", json={"title": "Worker test"})
     assert res.status_code == 201
     exp = res.json()["id"]
-    items = [{"eid": str(S.eid), "region": r} for r in ("PO", "DG")]
-    assert client.put(f"/api/experiments/{exp}/items", json={"items": items}).status_code == 200
+    add_comparison(client, exp, {"kind": "split", "name": "Split", "items": refs("PO", "DG")})
     yield exp
     with SessionLocal() as db:
         db.execute(delete(Experiment).where(Experiment.id == uuid.UUID(exp)))
         db.commit()
 
 
-def queue(client, exp_id, name="time-01", mode="time", params=None, preprocess=None) -> str:
-    body = {"name": name, "mode": mode, "params": params or {}, "preprocess": preprocess or {}}
+def queue(
+    client, exp_id, name="time-01", mode="time", params=None, preprocess=None, comparisons=None
+) -> str:
+    if comparisons is None:
+        comparisons = [c["id"] for c in client.get(f"/api/experiments/{exp_id}/comparisons").json()]
+    body = {
+        "name": name,
+        "mode": mode,
+        "comparison_ids": comparisons,
+        "params": params or {},
+        "preprocess": preprocess or {},
+    }
     res = client.post(f"/api/experiments/{exp_id}/runs", json=body)
     assert res.status_code == 201, res.text
     return res.json()["id"]
@@ -102,27 +121,59 @@ def test_fake_run_succeeds(client, exp_id, tmp_path):
 
     with SessionLocal() as db:
         outputs = db.scalars(select(RunOutput).where(RunOutput.run_id == run.id)).all()
-    assert sorted((o.region, o.split_group) for o in outputs) == [
-        ("DG", "A"),
-        ("DG", "B"),
-        ("PO", "A"),
-        ("PO", "B"),
+    comparison_id = uuid.UUID(run.inputs[0]["comparison_id"])
+    assert sorted((o.comparison_id, o.region, o.split_group) for o in outputs) == [
+        (comparison_id, "DG", "A"),
+        (comparison_id, "DG", "B"),
+        (comparison_id, "PO", "A"),
+        (comparison_id, "PO", "B"),
     ]
+    n_valid = len(fake_valid_trials(S.eid))
+    n_a = round(n_valid * 0.5)
     for o in outputs:
         assert o.n_units == S.regions[o.region]
+        assert o.n_samples == 30 * (n_a if o.split_group == "A" else n_valid - n_a)  # 50 ms bins
         assert o.final_loss is not None and np.isfinite(o.final_loss)
         emb = np.load(o.embedding_path)
         assert emb.shape == (o.n_samples, 3)
-        folder = out_dir / f"{S.eid}_{o.region}_{o.split_group}"
+        folder = out_dir / f"{comparison_id}_{S.eid}_{o.region}_{o.split_group}"
         assert o.model_path == str(folder / "model.pt") and (folder / "model.pt").is_file()
         labels = np.load(folder / "labels.npz")
         assert labels["continuous"].shape == (o.n_samples, 1)
         assert set(np.unique(labels["discrete"])) <= {0, 1}
 
-    # The preprocessing folder is reused by a second run with the same item, split, params.
+    # One preprocessed file per model; a second run on the same data reuses them.
     cached = sorted(p.name for p in (tmp_path / "preprocess").iterdir())
-    assert len(cached) == 2  # one per item
+    assert len(cached) == 4
     run2 = queue(client, exp_id, "time-01", "time", FAST, {"bin_size_ms": 50})
+    worker.process_next_run(tmp_path)
+    assert get_run(run2).status == "succeeded"
+    assert sorted(p.name for p in (tmp_path / "preprocess").iterdir()) == cached
+
+
+def test_two_sets_train_on_all_valid_trials_and_share_the_cache(client, exp_id, tmp_path):
+    sets = {"kind": "paired", "name": "Sets", "group_a": refs("PO"), "group_b": refs("DG")}
+    swapped = sets | {"name": "Swapped", "group_a": refs("DG"), "group_b": refs("PO")}
+    first = add_comparison(client, exp_id, sets)
+    second = add_comparison(client, exp_id, swapped)
+    pre = {"bin_size_ms": 50}
+
+    run_id = queue(client, exp_id, "time-01", "time", FAST, pre, comparisons=[first])
+    worker.process_next_run(tmp_path)
+    run = get_run(run_id)
+    assert run.status == "succeeded", run.error
+    with SessionLocal() as db:
+        outputs = db.scalars(select(RunOutput).where(RunOutput.run_id == run.id)).all()
+    n_valid = len(fake_valid_trials(S.eid))
+    assert sorted((o.split_group, o.region, o.n_samples) for o in outputs) == [
+        ("A", "PO", 30 * n_valid),
+        ("B", "DG", 30 * n_valid),
+    ]
+
+    # Another comparison on the same items and trials trains from the same files.
+    cached = sorted(p.name for p in (tmp_path / "preprocess").iterdir())
+    assert len(cached) == 2
+    run2 = queue(client, exp_id, "time-02", "time", FAST, pre, comparisons=[second])
     worker.process_next_run(tmp_path)
     assert get_run(run2).status == "succeeded"
     assert sorted(p.name for p in (tmp_path / "preprocess").iterdir()) == cached

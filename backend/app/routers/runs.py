@@ -1,4 +1,5 @@
-"""CEBRA runs: the parameter schema that drives the form, and listing / queueing runs.
+"""CEBRA runs: the parameter schema that drives the form, and listing, queueing and reading
+runs.
 
 Queueing only inserts a `queued` row with a snapshot of its inputs; the worker
 (`app.worker`) does the preprocessing and training. A request never trains anything.
@@ -10,18 +11,19 @@ from typing import Annotated, Any, TypeVar
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, ValidationError
-from sqlalchemy import and_, exists, select
+from sqlalchemy import exists, select, tuple_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.deps import get_workspace_id
-from app.models import ExperimentItem, IblSession, TrialSplit
+from app.models import Comparison, ComparisonMember, IblSession, IblSessionRegion, TrialSplit
 from app.models import Run as RunRow
-from app.routers.experiments import _current_split, _require_experiment
+from app.models import RunOutput as RunOutputRow
+from app.routers.experiments import _require_experiment
 from app.schemas.cebra import PARAMS_BY_MODE, CebraModeSchemas, CebraSchema
 from app.schemas.preprocess import PreprocessParams
-from app.schemas.runs import Run, RunCreate
+from app.schemas.runs import Run, RunCreate, RunDetail, RunDetailInput, RunInput, RunOutput
 
 router = APIRouter(tags=["runs"])
 
@@ -29,6 +31,7 @@ DbDep = Annotated[Session, Depends(get_db)]
 WorkspaceDep = Annotated[uuid.UUID, Depends(get_workspace_id)]
 
 DUPLICATE_NAME = "Name already used in this experiment"
+NO_CATALOG_INFO = dict.fromkeys(("subject", "lab", "session_date", "n_good_units"))
 
 M = TypeVar("M", bound=BaseModel)
 
@@ -108,13 +111,13 @@ def list_runs(experiment_id: uuid.UUID, db: DbDep, workspace_id: WorkspaceDep) -
 def create_run(
     experiment_id: uuid.UUID, body: RunCreate, db: DbDep, workspace_id: WorkspaceDep
 ) -> Run:
-    """Queue a CEBRA run on the experiment's current items.
+    """Queue a CEBRA run on the chosen comparisons of the experiment.
 
     Validates `params` against the mode's model and `preprocess` (422), rejects a name
-    already used in the experiment (409) and an empty selection (422), snapshots each item
-    with its session's current split into `inputs`, and inserts the run as `queued` with
-    `progress.total = items x 2`."""
-    # Lock the experiment so the selection cannot change while the snapshot is taken.
+    already used in the experiment (409) and comparisons of another experiment or without
+    data (422), snapshots one entry per model (each member of each comparison, with its
+    split) into `inputs`, and inserts the run as `queued` with `progress.total` = models."""
+    # Lock the experiment so the comparisons cannot change while the snapshot is taken.
     _require_experiment(db, workspace_id, experiment_id, lock=True)
 
     params, param_errors = _validate(PARAMS_BY_MODE[body.mode], body.params, "params")
@@ -131,32 +134,54 @@ def create_run(
             status.HTTP_409_CONFLICT, "duplicate_name", ["body", "name"], DUPLICATE_NAME
         )
 
-    items = db.execute(
-        select(ExperimentItem.eid, ExperimentItem.region, TrialSplit.id.label("split_id"))
-        .join(IblSession, IblSession.eid == ExperimentItem.eid)
-        .outerjoin(
-            TrialSplit,
-            and_(_current_split(experiment_id), TrialSplit.eid == ExperimentItem.eid),
+    wanted = list(dict.fromkeys(body.comparison_ids))
+    found = set(
+        db.scalars(
+            select(Comparison.id).where(
+                Comparison.experiment_id == experiment_id, Comparison.id.in_(wanted)
+            )
         )
-        .where(ExperimentItem.experiment_id == experiment_id)
-        .order_by(
-            IblSession.subject, IblSession.session_date, ExperimentItem.eid, ExperimentItem.region
+    )
+    unknown = [str(c) for c in wanted if c not in found]
+    if unknown:
+        raise _body_error(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "unknown_comparison",
+            ["body", "comparison_ids"],
+            f"Not comparisons of this experiment: {', '.join(unknown)}",
         )
-    ).all()
-    if not items:
+
+    inputs = [
+        RunInput.model_validate(m, from_attributes=True).model_dump(mode="json")
+        for m in db.execute(
+            select(
+                Comparison.id.label("comparison_id"),
+                Comparison.name.label("comparison_name"),
+                ComparisonMember.split_group,
+                ComparisonMember.eid,
+                ComparisonMember.region,
+                ComparisonMember.split_id,
+            )
+            .join(ComparisonMember, ComparisonMember.comparison_id == Comparison.id)
+            .join(IblSession, IblSession.eid == ComparisonMember.eid)
+            .where(Comparison.id.in_(wanted))
+            .order_by(
+                Comparison.created_at,
+                Comparison.id,
+                IblSession.subject,
+                IblSession.session_date,
+                ComparisonMember.eid,
+                ComparisonMember.region,
+                ComparisonMember.split_group,
+            )
+        )
+    ]
+    if not inputs:
         raise _body_error(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             "no_items",
-            ["body"],
-            "Select data before queuing a run",
-        )
-    no_split = sorted({str(i.eid) for i in items if i.split_id is None})
-    if no_split:
-        raise _body_error(
-            status.HTTP_422_UNPROCESSABLE_CONTENT,
-            "split_missing",
-            ["body"],
-            f"These sessions have no split yet: {', '.join(no_split)}",
+            ["body", "comparison_ids"],
+            "The chosen comparisons have no data",
         )
 
     run = RunRow(
@@ -167,11 +192,9 @@ def create_run(
         mode=body.mode,
         params=params.model_dump(mode="json"),
         preprocess=preprocess.model_dump(mode="json"),
-        inputs=[
-            {"eid": str(i.eid), "region": i.region, "split_id": str(i.split_id)} for i in items
-        ],
+        inputs=inputs,
         status="queued",
-        progress={"done": 0, "total": len(items) * 2},
+        progress={"done": 0, "total": len(inputs)},
     )
     db.add(run)
     try:
@@ -183,3 +206,55 @@ def create_run(
         ) from exc
     db.refresh(run)
     return Run.model_validate(run, from_attributes=True)
+
+
+@router.get("/api/experiments/{experiment_id}/runs/{run_id}", response_model=RunDetail)
+def get_run(
+    experiment_id: uuid.UUID, run_id: uuid.UUID, db: DbDep, workspace_id: WorkspaceDep
+) -> RunDetail:
+    """One run with catalog info and split seeds for its snapshot entries, and the models
+    trained so far."""
+    _require_experiment(db, workspace_id, experiment_id)
+    row = db.scalar(
+        select(RunRow).where(RunRow.id == run_id, RunRow.experiment_id == experiment_id)
+    )
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Run not found")
+    run = Run.model_validate(row, from_attributes=True)
+
+    items = list({(i.eid, i.region) for i in run.inputs})
+    catalog = {
+        (eid, region): {"subject": sub, "lab": lab, "session_date": day, "n_good_units": n}
+        for eid, region, sub, lab, day, n in db.execute(
+            select(
+                IblSessionRegion.eid,
+                IblSessionRegion.region,
+                IblSession.subject,
+                IblSession.lab,
+                IblSession.session_date,
+                IblSessionRegion.n_good_units,
+            )
+            .join(IblSession, IblSession.eid == IblSessionRegion.eid)
+            .where(tuple_(IblSessionRegion.eid, IblSessionRegion.region).in_(items))
+        )
+    }
+    split_ids = {i.split_id for i in run.inputs if i.split_id is not None}
+    seeds = dict(
+        db.execute(select(TrialSplit.id, TrialSplit.seed).where(TrialSplit.id.in_(split_ids))).all()
+    )
+    inputs = [
+        RunDetailInput(
+            **i.model_dump(),
+            **catalog.get((i.eid, i.region), NO_CATALOG_INFO),
+            split_seed=seeds.get(i.split_id),
+        )
+        for i in run.inputs
+    ]
+    outputs = db.scalars(
+        select(RunOutputRow).where(RunOutputRow.run_id == run_id).order_by(RunOutputRow.created_at)
+    )
+    return RunDetail(
+        **run.model_dump(exclude={"inputs"}),
+        inputs=inputs,
+        outputs=[RunOutput.model_validate(o, from_attributes=True) for o in outputs],
+    )

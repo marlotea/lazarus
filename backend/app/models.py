@@ -1,4 +1,4 @@
-"""ORM classes mapped to the tables in supabase/migrations/0001_init.sql.
+"""ORM classes mapped to the tables in supabase/migrations/.
 
 The migration is the source of truth for the schema; these classes only mirror it.
 Defaults are server-side (`server_default`) so the database fills them, as it does for raw SQL.
@@ -75,8 +75,21 @@ class Experiment(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=NOW)
 
 
-class ExperimentItem(Base):
-    __tablename__ = "experiment_items"
+class Comparison(Base):
+    __tablename__ = "comparisons"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    experiment_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("experiments.id", ondelete="CASCADE")
+    )
+    name: Mapped[str] = mapped_column(Text)
+    kind: Mapped[str] = mapped_column(Text)  # split | paired
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=NOW)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=NOW)
+
+
+class ComparisonMember(Base):
+    __tablename__ = "comparison_members"
     __table_args__ = (
         ForeignKeyConstraint(
             ["eid", "region"], ["ibl_session_regions.eid", "ibl_session_regions.region"]
@@ -84,29 +97,30 @@ class ExperimentItem(Base):
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
-    experiment_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("experiments.id", ondelete="CASCADE")
+    comparison_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("comparisons.id", ondelete="CASCADE")
     )
+    split_group: Mapped[str] = mapped_column(Text)  # 'A' | 'B'
     eid: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
     region: Mapped[str] = mapped_column(Text)
-    added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=NOW)
+    # Set for kind 'split' (trials = the split's half for split_group); null for 'paired'.
+    split_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("trial_splits.id")
+    )
 
 
 class TrialSplit(Base):
     __tablename__ = "trial_splits"
 
     id: Mapped[uuid.UUID] = uuid_pk()
-    experiment_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("experiments.id", ondelete="CASCADE")
+    comparison_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("comparisons.id", ondelete="CASCADE")
     )
     eid: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("ibl_sessions.eid"))
     seed: Mapped[int] = mapped_column(BigInteger)
     ratio: Mapped[float] = mapped_column(REAL, server_default=text("0.5"))
     group_a: Mapped[list[int]] = mapped_column(ARRAY(Integer))  # trial indices
     group_b: Mapped[list[int]] = mapped_column(ARRAY(Integer))
-    superseded_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True)
-    )  # null = current
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=NOW)
 
 
@@ -123,7 +137,7 @@ class Run(Base):
     mode: Mapped[str] = mapped_column(Text)  # time | behaviour | hybrid
     params: Mapped[dict[str, Any]] = mapped_column(JSONB)
     preprocess: Mapped[dict[str, Any]] = mapped_column(JSONB)
-    inputs: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)  # [{eid, region, split_id}]
+    inputs: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)  # one entry per model, RunInput
     status: Mapped[str] = mapped_column(Text, server_default=text("'queued'"))
     progress: Mapped[dict[str, Any]] = mapped_column(
         JSONB, server_default=text("""'{"done":0,"total":0}'::jsonb""")
@@ -142,6 +156,7 @@ class RunOutput(Base):
     run_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("runs.id", ondelete="CASCADE")
     )
+    comparison_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))  # no FK
     eid: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
     region: Mapped[str] = mapped_column(Text)
     split_group: Mapped[str] = mapped_column(Text)  # 'A' | 'B'

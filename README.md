@@ -1,9 +1,11 @@
 # Research Tracker
 
-Track Experiments (a selection of IBL session × brain-region items) and the CEBRA runs
-trained on them. Each session's behavioural trials are split at random into groups A and B,
-and every run trains one CEBRA model per item and group. v0 is described in
-[`docs/v0-build-plan.md`](docs/v0-build-plan.md).
+Track Experiments and the CEBRA runs trained on them. An experiment holds several
+**comparisons**, each with group A and group B data made of IBL session × brain-region items.
+A **random split** comparison puts the same items in both groups and splits each session's
+behavioural trials at random 50/50 between them; a **two sets** comparison picks the group A and
+group B items separately. A run trains one CEBRA model per item and group of the comparisons
+it uses. v0 is described in [`docs/v0-build-plan.md`](docs/v0-build-plan.md).
 
 | Folder | What |
 | --- | --- |
@@ -55,7 +57,9 @@ disables every Supabase service v0 does not use (Studio, Auth, Storage, Realtime
 starts only Postgres; FastAPI is the only database client.
 
 `make db-reset` drops and re-creates the whole local database: experiments, runs and the
-catalog. Run `make sync-catalog` again after it. Files under `DATA_DIR` are not touched.
+catalog. Run `make sync-catalog` again after it. Files under `DATA_DIR` are not touched. To
+apply new migrations to a database and keep its data, run `npx --yes supabase@3.2.0 migration up`
+instead.
 
 Check the setup with `make test` (backend `pytest` + frontend `vitest`; the backend tests need
 the database from step 2 and add the fake catalog themselves).
@@ -100,13 +104,14 @@ recorded. Outputs land in `DATA_DIR/runs/<run_id>/` (see below).
 
 ### What the worker does
 
-`make worker` (`python -m app.worker`) claims the oldest queued run. For each item it
-preprocesses the session's split (group A and B) into
-`DATA_DIR/preprocess/<hash>/{A,B}.npz` (reused when the item, split and preprocessing params
-match): good units only, spike counts in `bin_size_ms` bins over a window around the align
-event of each trial. It then trains one CEBRA model per group into
-`DATA_DIR/runs/<run_id>/<eid>_<region>_<group>/` (`embedding.npy`, `model.pt`, `labels.npz`)
-and logs to `DATA_DIR/runs/<run_id>/run.log`. A failed run keeps the end of its traceback in
+`make worker` (`python -m app.worker`) claims the oldest queued run. A run's inputs hold one
+entry per model: a comparison, a group, an item and the trials it trains on (its half of the
+session's split in a random split, every valid trial in two sets). For each model the worker
+preprocesses the item on those trials into `DATA_DIR/preprocess/<hash>.npz` (reused whenever
+the item, trials and preprocessing params match, across runs and comparisons): good units only,
+spike counts in `bin_size_ms` bins over a window around the align event of each trial. It then
+trains the model into `DATA_DIR/runs/<run_id>/<comparison_id>_<eid>_<region>_<group>/`
+(`embedding.npy`, `model.pt`, `labels.npz`) and logs to `DATA_DIR/runs/<run_id>/run.log`. A failed run keeps the end of its traceback in
 `runs.error`. Ctrl-C or SIGTERM fails the current run with "worker stopped"; a worker that died
 mid-run (e.g. `kill -9`) fails that run with "worker restarted mid-run" when it starts again.
 v0 assumes a single worker. With `IBL_FAKE=1` the data is a synthetic recording whose neurons
@@ -115,7 +120,7 @@ follow wheel velocity, stimulus contrast and movement.
 The pipeline is importable without FastAPI, e.g. from a notebook:
 
 ```python
-from app.pipeline.preprocess import preprocess_item, load_group
+from app.pipeline.preprocess import preprocess_item, load_preprocessed
 from app.pipeline.cebra_train import train_group
 ```
 
@@ -144,8 +149,9 @@ IBL_FAKE=0 make worker
   aggregate tag that `bwm_units` checks). `bwm_query` reads the bundled 2023-12 BWM freeze and
   `bwm_units` downloads two aggregate tables (about 115 MB, once) into
   `ONE_CACHE_DIR/bwm_tables`. A sync takes about 30 s.
-- Selecting a session loads its trials table (a few MB) to make the split, so **Save** in the
-  data panel takes a few seconds per new session. The worker downloads each probe's spike
+- Adding a session to a random split loads its trials table (a few MB) to make the split, so
+  **Save** in the comparison panel takes a few seconds per new session. Two sets load the
+  trials table in the worker instead. The worker downloads each probe's spike
   sorting (about 0.5-0.7 GB per probe, about a minute each), the wheel, and once the 25 µm
   Allen atlas (about 40 MB), all under `ONE_CACHE_DIR` (default `~/448-data/ONE`). Later runs
   on the same sessions reuse the cache: a 2-session Time run with 500 iterations takes about

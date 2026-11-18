@@ -33,6 +33,5 @@ class Experiment(BaseModel):
     description: str
     created_at: datetime
     updated_at: datetime
-    item_count: int
-    session_count: int  # distinct sessions among the items
+    comparison_count: int
     run_count: int

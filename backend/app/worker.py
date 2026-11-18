@@ -5,10 +5,10 @@
 On start, runs left `running` by a previous worker are marked failed ("worker restarted
 mid-run"; v0 assumes one worker). A background thread upserts a heartbeat every 3 s (also
 while training, so the UI keeps showing "Worker online"); the main loop claims the oldest
-queued run every 3 s. For each input item, group A then B: preprocess (cached), train,
-record a `run_outputs` row and bump `progress.done`. Any exception fails the run with the
-last 2000 characters of the traceback. Ctrl-C / SIGTERM fails the current run with
-"worker stopped". Each run logs to `DATA_DIR/runs/<run_id>/run.log`.
+queued run every 3 s. For each input (one model: a comparison member of group A or B):
+preprocess (cached), train, record a `run_outputs` row and bump `progress.done`. Any
+exception fails the run with the last 2000 characters of the traceback. Ctrl-C / SIGTERM
+fails the current run with "worker stopped". Each run logs to `DATA_DIR/runs/<run_id>/run.log`.
 """
 
 from __future__ import annotations
@@ -31,9 +31,11 @@ from sqlalchemy.dialects.postgresql import insert
 from app.db import SessionLocal
 from app.models import IblSessionRegion, Run, RunOutput, TrialSplit, WorkerHeartbeat
 from app.pipeline.cebra_train import TrainResult, train_group
-from app.pipeline.preprocess import GROUPS, preprocess_item
+from app.pipeline.preprocess import preprocess_item
+from app.pipeline.splits import load_session_trials
 from app.schemas.cebra import PARAMS_BY_MODE
 from app.schemas.preprocess import PreprocessParams
+from app.schemas.runs import RunInput
 from app.settings import get_settings
 
 log = logging.getLogger("app.worker")
@@ -112,22 +114,17 @@ def finish_run(run_id: uuid.UUID, status: str, error: str | None = None) -> None
 
 
 def record_output(
-    run_id: uuid.UUID,
-    eid: uuid.UUID,
-    region: str,
-    group: str,
-    result: TrainResult,
-    done: int,
-    total: int,
+    run_id: uuid.UUID, item: RunInput, result: TrainResult, done: int, total: int
 ) -> None:
     """Insert the `run_outputs` row and bump `progress.done` in one transaction."""
     with SessionLocal() as db:
         db.add(
             RunOutput(
                 run_id=run_id,
-                eid=eid,
-                region=region,
-                split_group=group,
+                comparison_id=item.comparison_id,
+                eid=item.eid,
+                region=item.region,
+                split_group=item.split_group,
                 n_units=result.n_units,
                 n_samples=result.n_samples,
                 final_loss=result.final_loss,
@@ -141,19 +138,25 @@ def record_output(
         db.commit()
 
 
-def _load_item(eid: uuid.UUID, region: str, split_id: uuid.UUID) -> tuple[list[str], TrialSplit]:
+def _load_input(item: RunInput) -> tuple[list[str], list[int]]:
+    """Probes of the item and the trials its model trains on: its half of the split, or every
+    valid trial of the session when the input has no split."""
     with SessionLocal() as db:
         pids = db.scalar(
             select(IblSessionRegion.pids).where(
-                IblSessionRegion.eid == eid, IblSessionRegion.region == region
+                IblSessionRegion.eid == item.eid, IblSessionRegion.region == item.region
             )
         )
-        split = db.get(TrialSplit, split_id)
+        split = db.get(TrialSplit, item.split_id) if item.split_id else None
     if pids is None:
-        raise RuntimeError(f"Item {eid} {region} is not in the catalog")
-    if split is None:
-        raise RuntimeError(f"Split {split_id} of session {eid} not found")
-    return [str(p) for p in pids], split
+        raise RuntimeError(f"Item {item.eid} {item.region} is not in the catalog")
+    if item.split_id is None:
+        trial_ids = load_session_trials(item.eid).valid_ids.tolist()
+    elif split is None:
+        raise RuntimeError(f"Split {item.split_id} of session {item.eid} not found")
+    else:
+        trial_ids = split.group_a if item.split_group == "A" else split.group_b
+    return [str(p) for p in pids], trial_ids
 
 
 # --- one run ----------------------------------------------------------------------------
@@ -164,31 +167,18 @@ def _train_all(run: Mapping[str, Any], data_dir: Path, out_dir: Path) -> None:
     mode = run["mode"]
     params = PARAMS_BY_MODE[mode].model_validate(run["params"])
     preprocess = PreprocessParams.model_validate(run["preprocess"])
-    inputs = run["inputs"]
-    total = len(inputs) * len(GROUPS)
-    done = 0
-    log.info(
-        "run %s (%s, mode %s): %d items, %d models", run_id, run["name"], mode, len(inputs), total
-    )
-    for n, item in enumerate(inputs, start=1):
-        eid, region = uuid.UUID(item["eid"]), item["region"]
-        split_id = uuid.UUID(item["split_id"])
-        pids, split = _load_item(eid, region, split_id)
-        log.info("item %d/%d: %s %s, split %s", n, len(inputs), eid, region, split_id)
-        folder = preprocess_item(
-            eid, region, pids, split_id, split.group_a, split.group_b, preprocess, data_dir
-        )
-        for group in GROUPS:
-            result = train_group(
-                folder / f"{group}.npz",
-                mode,
-                params,
-                out_dir / f"{eid}_{region}_{group}",
-                label=f"{eid} {region} group {group}",
-            )
-            done += 1
-            record_output(run_id, eid, region, group, result, done, total)
-            log.info("progress %d/%d", done, total)
+    inputs = [RunInput.model_validate(i) for i in run["inputs"]]
+    total = len(inputs)
+    log.info("run %s (%s, mode %s): %d models", run_id, run["name"], mode, total)
+    for done, item in enumerate(inputs, start=1):
+        what = f"{item.comparison_name} group {item.split_group}: {item.eid} {item.region}"
+        pids, trial_ids = _load_input(item)
+        log.info("model %d/%d: %s, %d trials", done, total, what, len(trial_ids))
+        npz = preprocess_item(item.eid, item.region, pids, trial_ids, preprocess, data_dir)
+        folder = out_dir / f"{item.comparison_id}_{item.eid}_{item.region}_{item.split_group}"
+        result = train_group(npz, mode, params, folder, label=what)
+        record_output(run_id, item, result, done, total)
+        log.info("progress %d/%d", done, total)
 
 
 def execute_run(run: Mapping[str, Any], data_dir: Path | None = None) -> str:
