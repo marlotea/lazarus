@@ -15,11 +15,7 @@ import { cn } from "@/lib/utils";
 const BASE =
   "inline-flex h-6 items-center gap-1 rounded-full border px-2.5 text-xs font-medium whitespace-nowrap";
 
-/**
- * Queued (dashed grey outline), Running (blue, with `done/total`), Succeeded (zinc with a
- * check), Failed (red; click opens the full error). The text is always there, so status is
- * never shown by colour alone.
- */
+/** Status is always spelled out, never shown by colour alone. A failed badge opens the error. */
 export function RunStatusBadge({
   run,
 }: {

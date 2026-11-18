@@ -183,7 +183,7 @@ def build_group(
     behaviour: SessionBehaviour,
     trial_ids: Sequence[int] | np.ndarray,
     params: PreprocessParams,
-    wheel: tuple[np.ndarray, np.ndarray] | None = None,
+    wheel: tuple[np.ndarray, np.ndarray],
 ) -> dict[str, np.ndarray]:
     """The arrays of one group's npz (see the module docstring). Probes are merged by
     stacking their unit columns; `wheel` is a precomputed `wheel_velocity(...)`."""
@@ -208,11 +208,7 @@ def build_group(
     assert trial_index is not None and time_in_trial is not None
     n_bins = n_bins_per_trial(pre, post, bin_s)
 
-    wt, wv = (
-        wheel
-        if wheel is not None
-        else wheel_velocity(behaviour.wheel_times, behaviour.wheel_position)
-    )
+    wt, wv = wheel
     trials = behaviour.trials
     return {
         "X": X,

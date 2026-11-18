@@ -40,7 +40,6 @@ export type GroupNode<T extends GroupableItem> = {
   regionCount: number;
 };
 
-/** Stable key of one item. */
 export function itemKey(item: Pick<GroupableItem, "eid" | "region">): string {
   return `${item.eid}|${item.region}`;
 }

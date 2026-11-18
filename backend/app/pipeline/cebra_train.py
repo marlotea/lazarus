@@ -21,9 +21,6 @@ from app.schemas.cebra import PARAMS_BY_MODE, CebraParams, LabelledParams
 
 log = logging.getLogger(__name__)
 
-# Param label name -> key in the preprocessing npz.
-CONTINUOUS_KEYS = {"wheel_velocity": "wheel_velocity", "signed_contrast": "signed_contrast"}
-DISCRETE_KEYS = {"choice": "choice", "feedback": "feedback"}
 ROW_LABEL_KEYS = (
     "trial_index",
     "time_in_trial",
@@ -71,7 +68,6 @@ def train_group(
     p = params if isinstance(params, CebraParams) else model_cls.model_validate(params)
     what = label or str(npz_path)
 
-    # 1. Load the group and check it holds at least one batch.
     with np.load(npz_path, allow_pickle=False) as data:
         arrays = {k: data[k] for k in data.files}
     X = arrays["X"].astype(np.float32)
@@ -84,21 +80,19 @@ def train_group(
     if n_units == 0:
         raise TrainingError(f"{what}: no units to train on")
 
-    # 4. Labels: continuous as (T, k) float32, discrete as 0..K-1 int64.
+    # Continuous labels as (T, k) float32, discrete as 0..K-1 int64.
     y_cont = y_disc = None
     if isinstance(p, LabelledParams):
         if p.continuous_labels:
-            y_cont = np.stack(
-                [arrays[CONTINUOUS_KEYS[name]] for name in p.continuous_labels], axis=1
-            ).astype(np.float32)
+            cols = [arrays[name] for name in p.continuous_labels]
+            y_cont = np.stack(cols, axis=1).astype(np.float32)
         if p.discrete_label is not None:
-            y_disc = discrete_codes(arrays[DISCRETE_KEYS[p.discrete_label]])
+            y_disc = discrete_codes(arrays[p.discrete_label])
         if p.hybrid and y_disc is not None:
             raise TrainingError(
                 "Hybrid mode cannot use a discrete label (CEBRA does not support it)"
             )
 
-    # 2-3. Kwargs from params + the mode's hidden fields, seeds, model.
     kwargs = p.cebra_kwargs() | {"device": "cuda_if_available", "verbose": False}
     torch.manual_seed(p.seed)
     np.random.seed(p.seed)
@@ -115,7 +109,6 @@ def train_group(
     )
     model.fit(X, *labels)
 
-    # 5. Embedding and files.
     emb = np.asarray(model.transform(X), dtype=np.float32)
     out_dir.mkdir(parents=True, exist_ok=True)
     embedding_path = out_dir / "embedding.npy"
@@ -134,7 +127,7 @@ def train_group(
         label_arrays["discrete_name"] = np.asarray(p.discrete_label)  # type: ignore[union-attr]
     np.savez(labels_path, **label_arrays)
 
-    # 6. Final loss: cebra 0.6.1 keeps the per-iteration loss in state_dict_["loss"].
+    # cebra 0.6.1 keeps the per-iteration loss in state_dict_["loss"].
     loss = model.state_dict_["loss"]
     final_loss = float(loss[-1]) if len(loss) else float("nan")
     log.info("done %s: final loss %.4f, embedding %s", what, final_loss, emb.shape)

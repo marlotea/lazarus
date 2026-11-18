@@ -184,7 +184,6 @@ function EditorBody({
     onError: (err) => toast.error(errorMessage(err, "Could not save the selection")),
   });
 
-  const selectedList = [...selected.values()];
   // Group by subject has sessions nested inside; open those once their subject is opened.
   const defaultOpen = (depth: number) => depth > 0;
 
@@ -241,7 +240,7 @@ function EditorBody({
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 px-6 py-3">
             <GroupByToggle value={by} onChange={setBy} />
             <span className="text-[13px] text-zinc-500" aria-live="polite">
-              {catalog.isFetching ? "Loading…" : `${plural(rows.length, "catalog item")}`}
+              {catalog.isFetching ? "Loading…" : plural(rows.length, "catalog item")}
             </span>
           </div>
           <ScrollArea className="min-h-0 flex-1">
@@ -299,7 +298,7 @@ function EditorBody({
       </div>
 
       <footer className="sticky bottom-0 flex flex-wrap items-center justify-between gap-3 border-t border-zinc-200 bg-white px-6 py-3">
-        <span data-testid="selection-summary">{selectionSummary(selectedList)} selected</span>
+        <span data-testid="selection-summary">{selectionSummary([...selected.values()])} selected</span>
         <div className="flex gap-2">
           <Button variant="outline" onClick={onDone} disabled={save.isPending}>
             Cancel

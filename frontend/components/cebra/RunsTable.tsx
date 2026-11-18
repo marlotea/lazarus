@@ -35,11 +35,8 @@ function Cell({ value, present }: { value: unknown; present: boolean }) {
   );
 }
 
-/**
- * Runs, newest first. Columns: Run name, Status, Mode, one column per CEBRA parameter (the
- * ordered union of every mode's schema, titled from the schema), the preprocessing fields,
- * then Created. A parameter a run's mode does not use shows "—".
- */
+/** One column per parameter across every mode's schema; a parameter the run's mode does not
+ *  use shows "—". */
 export function RunsTable({ runs, schema }: { runs: Run[]; schema: CebraSchema }) {
   const { paramCols, preCols } = useMemo(
     () => ({

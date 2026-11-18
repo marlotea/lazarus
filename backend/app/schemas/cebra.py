@@ -112,7 +112,6 @@ class LabelledParams(CebraParams):
         description="Behaviour variables used as continuous labels.",
         json_schema_extra=LABELS_GROUP,
     )
-    # CEBRA accepts at most one discrete label, so this is a single value.
     discrete_label: DiscreteLabel | None = Field(
         None,
         title="Discrete label",

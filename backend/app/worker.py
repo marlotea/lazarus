@@ -54,10 +54,6 @@ returning *;
 )
 
 
-def make_worker_id() -> str:
-    return f"{socket.gethostname()}:{os.getpid()}"
-
-
 # --- database steps ---------------------------------------------------------------------
 
 
@@ -276,9 +272,9 @@ def main() -> None:
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
     signal.signal(signal.SIGINT, _raise_interrupt)
-    signal.signal(signal.SIGTERM, _raise_interrupt)  # SIGTERM behaves like Ctrl-C
+    signal.signal(signal.SIGTERM, _raise_interrupt)
     settings = get_settings()
-    worker_id = make_worker_id()
+    worker_id = f"{socket.gethostname()}:{os.getpid()}"
     log.info(
         "worker %s starting (IBL_FAKE=%s, DATA_DIR=%s)",
         worker_id,

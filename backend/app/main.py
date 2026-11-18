@@ -9,13 +9,11 @@ from sqlalchemy import func, select, text
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 
 from app.db import SessionLocal
-from app.deps import WORKSPACE_NAME, get_workspace_id, load_workspace_id
+from app.deps import WORKSPACE_NAME, load_workspace_id
 from app.models import WorkerHeartbeat
 from app.routers import catalog, experiments, runs
 from app.schemas.health import HealthResponse
 from app.settings import get_settings
-
-__all__ = ["WORKSPACE_NAME", "app", "get_workspace_id"]
 
 log = logging.getLogger(__name__)
 

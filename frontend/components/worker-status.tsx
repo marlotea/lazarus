@@ -16,7 +16,6 @@ export function useHealth() {
   });
 }
 
-/** Sidebar footer dot: green "Worker online" if the last heartbeat is under 15 s old. */
 export function WorkerStatus() {
   const { data, dataUpdatedAt, isError } = useHealth();
   // Compare against the fetch time: it changes on every poll, so the dot re-renders even when

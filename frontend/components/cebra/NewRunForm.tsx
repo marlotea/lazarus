@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useForm, useWatch, type FieldErrors } from "react-hook-form";
@@ -187,7 +187,7 @@ function NewRunFormBody({
   const preProps = Object.entries(preSchema.properties ?? {});
 
   // Form state holds every mode's params, so a value typed in one mode survives a switch.
-  const defaultValues = useMemo<FormValues>(() => {
+  const [defaultValues] = useState<FormValues>(() => {
     const params: Record<string, FieldValue> = {};
     for (const m of MODES) {
       for (const [key, s] of Object.entries(modeSchemas[m.value].properties ?? {})) {
@@ -196,9 +196,7 @@ function NewRunFormBody({
     }
     const preprocess = Object.fromEntries(preProps.map(([k, s]) => [k, initialValue(s)]));
     return { name: nextRunName("time", runNames), mode: "time", params, preprocess };
-    // Computed once, on mount.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  });
 
   const form = useForm<FormValues>({ defaultValues });
   const mode = useWatch({ control: form.control, name: "mode" });

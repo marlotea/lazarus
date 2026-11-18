@@ -108,13 +108,7 @@ def update_experiment(
     experiment_id: uuid.UUID, body: ExperimentUpdate, db: DbDep, workspace_id: WorkspaceDep
 ) -> ExperimentOut:
     """Edit title and/or description. Sets updated_at (the migration has no trigger)."""
-    exp = db.scalar(
-        select(Experiment).where(
-            Experiment.id == experiment_id, Experiment.workspace_id == workspace_id
-        )
-    )
-    if exp is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Experiment not found")
+    exp = _require_experiment(db, workspace_id, experiment_id)
     for field, value in body.model_dump(exclude_unset=True).items():
         setattr(exp, field, value)
     exp.updated_at = func.now()

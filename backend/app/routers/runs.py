@@ -69,8 +69,12 @@ def _validate(
             ctx = err.get("ctx") or {}
             if not loc and isinstance(ctx.get("field"), str):
                 loc = (ctx["field"],)
-            out = {"type": err["type"], "loc": ["body", section, *loc], "msg": err["msg"]}
-            out["input"] = err.get("input")
+            out = {
+                "type": err["type"],
+                "loc": ["body", section, *loc],
+                "msg": err["msg"],
+                "input": err.get("input"),
+            }
             if ctx:
                 out["ctx"] = _json_safe(ctx)
             errors.append(out)

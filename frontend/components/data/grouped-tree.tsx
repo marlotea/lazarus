@@ -48,7 +48,6 @@ export function GroupByToggle({
   );
 }
 
-/** Region chip: acronym + good-unit count. */
 export function RegionChip({ region, units }: { region: string; units: number }) {
   return (
     <span
