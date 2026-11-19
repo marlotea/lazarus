@@ -1,5 +1,4 @@
-"""Worker: claim, a whole fake run, failure handling. Needs the local database and
-IBL_FAKE=1; do not run `make worker` at the same time (it would claim the test runs).
+"""Worker: claim, a whole fake run, failure handling. Needs the test database and IBL_FAKE=1.
 Outputs go to pytest's tmp_path, not DATA_DIR."""
 
 import threading
@@ -17,21 +16,12 @@ from app.models import Experiment, Run, RunOutput
 from app.settings import get_settings
 
 pytestmark = [
-    pytest.mark.usefixtures("fake_catalog", "no_foreign_runs"),
+    pytest.mark.usefixtures("fake_catalog"),
     pytest.mark.skipif(not get_settings().ibl_fake, reason="needs IBL_FAKE=1"),
 ]
 
 S = fake_sessions()[2]  # FAKE02: CA1 37, DG 29, PO 18 units
 FAST = {"model_architecture": "offset5-model", "batch_size": 64, "max_iterations": 100}
-
-
-@pytest.fixture
-def no_foreign_runs():
-    """The worker claims any queued run, so refuse to run next to someone else's."""
-    with SessionLocal() as db:
-        busy = db.scalar(select(func.count()).where(Run.status.in_(["queued", "running"])))
-    if busy:
-        pytest.skip("the database has queued or running runs; the worker tests would claim them")
 
 
 def refs(*regions):

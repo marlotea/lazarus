@@ -61,8 +61,10 @@ catalog. Run `make sync-catalog` again after it. Files under `DATA_DIR` are not 
 apply new migrations to a database and keep its data, run `npx --yes supabase@3.2.0 migration up`
 instead.
 
-Check the setup with `make test` (backend `pytest` + frontend `vitest`; the backend tests need
-the database from step 2 and add the fake catalog themselves).
+Check the setup with `make test` (backend `pytest` + frontend `vitest`). The backend tests run
+on their own database, `postgres_test` on the same local server, which `make test` recreates
+from the migrations first (`make test-db` does only that step). They never read or write the
+dev database; set `TEST_DATABASE_URL` to use another one (its name must end in `_test`).
 
 ## Running
 
@@ -176,7 +178,8 @@ IBL_FAKE=0 make worker
 | `make db-reset` | Drop and re-create the local database from `supabase/migrations` + `seed.sql` |
 | `make types` | Regenerate `frontend/lib/api-types.ts` from the running API's OpenAPI schema |
 | `make sync-catalog ARGS="--regions CA1,DG --limit 50"` | Fill the IBL catalog tables (fake or real per `IBL_FAKE`; also `--eids EID,EID`) |
-| `make test` | Backend `pytest` + frontend `vitest run` |
+| `make test` | Recreate the test database, then backend `pytest` + frontend `vitest run` |
+| `make test-db` | Recreate `postgres_test` from the migrations and the seed |
 | `make lint` | `ruff` + `eslint` |
 | `cd frontend && pnpm build` | Production build of the web app |
 
@@ -208,8 +211,6 @@ IBL_FAKE=0 make worker
   `kill -9` still shows online for up to 15 s.
 - The comparison editor's catalog shows at most 2000 rows per filter (the API's default limit);
   narrow the filters on a big real catalog.
-- Backend tests that exercise the worker skip themselves while the database has queued or
-  running runs, and must not run next to `make worker` (it would claim their runs).
 
 ## Troubleshooting
 

@@ -1,14 +1,20 @@
-"""Shared fixtures. Tests that use `client` or `fake_catalog` need the local database
-(`make db && make db-reset`)."""
+"""Shared fixtures. The suite runs on the test database (`make test-db`), never the dev one."""
 
-from collections.abc import Iterator
+import os
 
-import pytest
-from fastapi.testclient import TestClient
+from tests.testdb import test_database_url
 
-from app.db import SessionLocal
-from app.ibl.catalog_sync import sync_catalog
-from app.main import app
+# Before anything imports app.db, whose engine reads DATABASE_URL once.
+os.environ["DATABASE_URL"] = test_database_url()
+
+from collections.abc import Iterator  # noqa: E402
+
+import pytest  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app.db import SessionLocal  # noqa: E402
+from app.ibl.catalog_sync import sync_catalog  # noqa: E402
+from app.main import app  # noqa: E402
 
 
 @pytest.fixture(scope="session")
@@ -19,6 +25,6 @@ def client() -> Iterator[TestClient]:
 
 @pytest.fixture(scope="session")
 def fake_catalog() -> None:
-    """Upsert the fake IBL catalog (idempotent, so safe on a dev database)."""
+    """Upsert the fake IBL catalog (idempotent)."""
     with SessionLocal() as db:
         sync_catalog(db, fake=True)

@@ -8,7 +8,7 @@ ROOT     := $(CURDIR)
 BACKEND  := $(ROOT)/backend
 FRONTEND := $(ROOT)/frontend
 
-.PHONY: help install db db-stop db-reset api worker web types sync-catalog test test-backend test-frontend lint
+.PHONY: help install db db-stop db-reset api worker web types sync-catalog test test-db test-backend test-frontend lint
 
 help:
 	@echo "make install       create missing .env files, install backend (uv) and frontend (pnpm) deps"
@@ -20,7 +20,8 @@ help:
 	@echo "make web           Next.js dev server on :3000"
 	@echo "make types         regenerate frontend/lib/api-types.ts (API must be running)"
 	@echo "make sync-catalog  fill the IBL catalog, e.g. ARGS=\"--regions CA1,DG --limit 50\""
-	@echo "make test          backend pytest + frontend vitest (needs make db + make db-reset)"
+	@echo "make test-db       recreate the test database (postgres_test) from the migrations"
+	@echo "make test          make test-db, then backend pytest + frontend vitest (needs make db)"
 	@echo "make lint          ruff + eslint"
 
 install:
@@ -55,7 +56,10 @@ sync-catalog:
 
 test: test-backend test-frontend
 
-test-backend:
+test-db:
+	cd "$(BACKEND)" && uv run python -m tests.testdb
+
+test-backend: test-db
 	cd "$(BACKEND)" && uv run pytest
 
 test-frontend:

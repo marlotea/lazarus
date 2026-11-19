@@ -1,6 +1,6 @@
 """Migration 0002 turns each experiment's selection into a comparison and re-keys splits, run
 snapshots and outputs to it. It is applied here to a scratch database (created and dropped on
-the local server), and its effect is checked on the local database itself."""
+the local server)."""
 
 import json
 import uuid
@@ -10,10 +10,8 @@ from pathlib import Path
 import psycopg
 import pytest
 from psycopg.rows import dict_row
-from sqlalchemy import text
 from sqlalchemy.engine import make_url
 
-from app.db import SessionLocal
 from app.settings import get_settings
 
 MIGRATIONS = Path(__file__).resolve().parents[2] / "supabase" / "migrations"
@@ -156,26 +154,3 @@ def test_0002_converts_selections_splits_runs_and_outputs(scratch):
         " and column_name in ('experiment_id', 'superseded_at')"
     ).fetchone()
     assert legacy == {"items": None, "cols": 0}
-
-
-def test_local_database_snapshots_name_their_comparison():
-    """Every run snapshot entry has the 0002 shape, and every output matches one entry."""
-    with SessionLocal() as db:
-        assert db.scalar(text("select to_regclass('public.experiment_items')")) is None
-        bad_entries = db.scalar(
-            text(
-                "select count(*) from runs r, jsonb_array_elements(r.inputs) x"
-                " where x->>'comparison_id' is null or x->>'comparison_name' is null"
-                " or coalesce(x->>'split_group', '') not in ('A', 'B')"
-            )
-        )
-        unmatched_outputs = db.scalar(
-            text(
-                "select count(*) from run_outputs o where not exists ("
-                " select 1 from runs r, jsonb_array_elements(r.inputs) x"
-                " where r.id = o.run_id and x->>'comparison_id' = o.comparison_id::text"
-                " and x->>'eid' = o.eid::text and x->>'region' = o.region"
-                " and x->>'split_group' = o.split_group)"
-            )
-        )
-    assert (bad_entries, unmatched_outputs) == (0, 0)
