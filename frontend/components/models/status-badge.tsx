@@ -1,15 +1,22 @@
 "use client";
 
 import { Check } from "lucide-react";
-import type { Run } from "@/lib/api";
+import type { Run, RunStatus } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 const BASE =
   "inline-flex h-6 items-center gap-1 rounded-full border px-2.5 text-xs font-medium whitespace-nowrap";
 
-/** Status is always spelled out, never shown by colour alone. */
-export function RunStatusBadge({ run }: { run: Pick<Run, "status" | "progress"> }) {
-  switch (run.status) {
+/** Status is always spelled out, never shown by colour alone. A run also shows its progress
+ *  while running. */
+export function StatusBadge({
+  status,
+  progress,
+}: {
+  status: RunStatus;
+  progress?: Run["progress"];
+}) {
+  switch (status) {
     case "queued":
       return (
         <span
@@ -26,9 +33,11 @@ export function RunStatusBadge({ run }: { run: Pick<Run, "status" | "progress"> 
           data-status="running"
         >
           Running
-          <span className="font-mono">
-            {run.progress.done}/{run.progress.total}
-          </span>
+          {progress && (
+            <span className="font-mono">
+              {progress.done}/{progress.total}
+            </span>
+          )}
         </span>
       );
     case "succeeded":

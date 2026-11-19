@@ -1,11 +1,14 @@
 # Research Tracker
 
-Track Experiments and the CEBRA runs trained on them. An experiment holds several
-**comparisons**, each with group A and group B data made of IBL session × brain-region items.
-A **random split** comparison puts the same items in both groups and splits each session's
-behavioural trials at random 50/50 between them; a **two sets** comparison picks the group A and
-group B items separately. A run trains one CEBRA model per item and group of the comparisons
-it uses. v0 is described in [`docs/v0-build-plan.md`](docs/v0-build-plan.md).
+Track Experiments and the CEBRA models trained on them. An experiment's **pool** holds the IBL
+session × brain-region items it uses and the binning defaults. **Datasets** form a tree under
+the pool: each is a parent plus one operation, a **subset** (keep some sources) or a **split**
+into exactly A and B (each session's trials at random, or by subject, session or region). A
+**comparison** is dataset A vs dataset B. A **run** queues one CEBRA config over several
+datasets; it trains one **model** per source of each dataset, and a model whose dataset and
+config were trained before (in any experiment) is reused instead of trained again. v1 is
+described in [`docs/v1-data-design.md`](docs/v1-data-design.md), v0 in
+[`docs/v0-build-plan.md`](docs/v0-build-plan.md).
 
 | Folder | What |
 | --- | --- |
@@ -15,7 +18,7 @@ it uses. v0 is described in [`docs/v0-build-plan.md`](docs/v0-build-plan.md).
 
 Five processes on one machine: Postgres (local Supabase in Docker), the API (`make api`), the
 worker (`make worker`), the web app (`make web`) and your browser. The browser only talks to the
-API; the API and the worker only meet in Postgres (the worker polls it for queued runs).
+API; the API and the worker only meet in Postgres (the worker polls it for queued models).
 
 ## Prerequisites
 
@@ -72,55 +75,64 @@ Each in its own terminal, from the repo root:
 
 ```sh
 make api      # FastAPI on http://localhost:8000 (interactive docs at /docs)
-make worker   # CEBRA worker: polls Postgres every 3 s, runs one job at a time
+make worker   # CEBRA worker: polls Postgres every 3 s, trains one model at a time
 make web      # Next.js on http://localhost:3000
 ```
 
 Open http://localhost:3000. The sidebar footer (top bar on a phone) shows "Worker online"
 while `make worker` is running and "Worker offline" otherwise. Stop each with Ctrl-C. make may
 print an error line for the stopped command; that is expected (the worker still fails its
-current run with "worker stopped" and removes its heartbeat).
+current model with "worker stopped" and removes its heartbeat).
 
-## Walkthrough: from an empty database to a succeeded run
+## Walkthrough: from an empty database to trained models
 
 With the fake catalog synced and the three processes running:
 
 1. **Create an experiment.** On **Experiments**, click **New experiment**, give it a title
    (for example "CA1 smoke test") and click **Create experiment**. You land on its page.
-2. **Add a comparison.** In **1 Comparisons**, click **New comparison**. A panel opens on the
-   right with the name `Comparison 1` and the kind **Random split**. Group by **Region**, open
-   `CA1`, tick two sessions (or a whole group with its checkbox) and click **Save**. The card
-   shows each session with its split, e.g. "Split A 301 · B 302"; the ↻ button next to it makes
-   a new random split. For **Two sets**, pick group A and group B items on their own tabs.
-3. **Queue a run.** In **2 CEBRA training**, click **New run**. Under **Data**, keep the
-   comparisons to train ticked (all are by default). Keep mode **Time** and the suggested name
-   `time-01`. For a quick check set **Max iterations** to `100` (the default, 5000, takes
-   several minutes per model on a CPU). Click **Queue run**: a "Run queued" toast shows, the run
-   appears in the table as **Queued**, and the panel switches to its details.
-4. **Let the worker train it.** If `make worker` is not running, a yellow bar says so ("The
-   worker is not running, so queued runs will wait..."); start it. The badge turns
-   **Running 0/4**, counts up as each model finishes (2 items × groups A and B = 4 models),
-   and ends **Succeeded** (about 15 s for this example on a laptop CPU). The table and the
-   details poll every 3 s while a run is queued or running.
+2. **Fill the pool.** In **1 Data**, click **Edit pool**. A panel opens on the right with the
+   binning defaults (align event, window, bin size) and the catalog. Group by **Region**, open
+   `CA1`, tick FAKE01 2026-01-12 and FAKE02 2026-02-03 and click **Save**. The pool line shows
+   its size: "2 sessions · 1 region · 101 units · 1,267 trials".
+3. **Split it.** Click **New dataset**. Keep the parent **Pool**, pick **Split by trials** (a
+   random seed is filled in; A takes 50%) and name it `CA1 halves`. The preview shows groups A
+   and B with each source's units and trials. Keep **Also create the comparison A vs B** ticked
+   and click **Save**: the tree gets `CA1 halves · A` and `CA1 halves · B`, and **2 Comparisons**
+   gets `CA1 halves`. **Split by attribute** puts subjects, sessions or regions into A or B
+   instead; **Subset** keeps the sources that match its filters. The + on a row makes a dataset
+   under it.
+4. **Train.** In **3 Models**, click **Train models**. Tick datasets, or a comparison (which
+   ticks both of its datasets). Keep mode **Time** and the suggested name `time-01`. For a quick
+   check set **Max iterations** to `100` (the default, 5000, takes several minutes per model on
+   a CPU). The footer says what queueing does, e.g. "Trains 4 new models · reuses 0". Click
+   **Queue**: the panel switches to the run's details.
+5. **Let the worker train them.** If `make worker` is not running, a yellow bar says so ("The
+   worker is not running, so queued models will wait..."); start it. Each model goes
+   **Queued**, **Running**, **Succeeded** (a few seconds each for this example on a laptop CPU).
+   Lists poll every 3 s while something is queued or running. Queue the same datasets and
+   config again and the footer says "Trains 0 new models · reuses 4": the run finishes at once.
 
-Click a run in the table to see its details: timing, each model's data with its units, samples
-and final loss, the parameters, and the error when it **Failed**. Outputs land in
-`DATA_DIR/runs/<run_id>/` (see below).
+The models table has four views: **Flat** (newest first), **By dataset**, **By comparison**
+(A and B side by side) and **By run** (with which models each run reused). Click a model for its
+details: the frozen dataset (sources, trial counts, window, bin size), the config, the runs that
+asked for it, its timing, loss and output files, and the error when it **Failed**. Outputs land
+in `DATA_DIR/models/<model_id>/` (see below). Editing a dataset never changes a trained model;
+the next queue makes new models for the new data.
 
 ### What the worker does
 
-`make worker` (`python -m app.worker`) claims the oldest queued run. A run's inputs hold one
-entry per model: a comparison, a group, an item and the trials it trains on (its half of the
-session's split in a random split, every valid trial in two sets). For each model the worker
-preprocesses the item on those trials into `DATA_DIR/preprocess/<hash>.npz` (reused whenever
-the item, trials and preprocessing params match, across runs and comparisons): good units only,
-spike counts in `bin_size_ms` bins over a window around the align event of each trial. It then
-trains the model into `DATA_DIR/runs/<run_id>/<comparison_id>_<eid>_<region>_<group>/`
-(`embedding.npy`, `model.pt`, `labels.npz`) and logs to `DATA_DIR/runs/<run_id>/run.log`. A failed run keeps the end of its traceback in
-`runs.error`. Ctrl-C or SIGTERM fails the current run with "worker stopped"; a worker that died
-mid-run (e.g. `kill -9`) fails that run with "worker restarted mid-run" when it starts again.
-v0 assumes a single worker. With `IBL_FAKE=1` the data is a synthetic recording whose neurons
-follow wheel velocity, stimulus contrast and movement.
+`make worker` (`python -m app.worker`) claims the oldest queued model (`for update skip
+locked`, so several workers never take the same one). A model holds a frozen snapshot of its
+dataset: one source (session × region, its probes and the trial ids it trains on) plus the
+window and bin size. The worker preprocesses that source into `DATA_DIR/preprocess/<hash>.npz`
+(reused whenever the source, trials and binning match): good units only, spike counts in
+`bin_size_ms` bins over a window around the align event of each trial. It then trains the model
+into `DATA_DIR/models/<model_id>/` (`embedding.npy`, `model.pt`, `labels.npz`) and logs to
+`train.log` there. A failed model keeps the end of its traceback in `models.error`, and queueing
+it again trains it again. Ctrl-C or SIGTERM fails the current model with "worker stopped"; a
+worker that died mid-model (e.g. `kill -9`) fails that model with "worker restarted mid-run"
+when it starts again. A run's status follows from its models. With `IBL_FAKE=1` the data is a
+synthetic recording whose neurons follow wheel velocity, stimulus contrast and movement.
 
 The pipeline is importable without FastAPI, e.g. from a notebook:
 
@@ -154,9 +166,9 @@ IBL_FAKE=0 make worker
   aggregate tag that `bwm_units` checks). `bwm_query` reads the bundled 2023-12 BWM freeze and
   `bwm_units` downloads two aggregate tables (about 115 MB, once) into
   `ONE_CACHE_DIR/bwm_tables`. A sync takes about 30 s.
-- Adding a session to a random split loads its trials table (a few MB) to make the split, so
-  **Save** in the comparison panel takes a few seconds per new session. Two sets load the
-  trials table in the worker instead. The worker downloads each probe's spike
+- Adding a session to the pool loads its trials table (a few MB) to find its valid trials, so
+  **Save** in the pool panel takes a few seconds per new session. The worker downloads each
+  probe's spike
   sorting (about 0.5-0.7 GB per probe, about a minute each), the wheel, and once the 25 µm
   Allen atlas (about 40 MB), all under `ONE_CACHE_DIR` (default `~/448-data/ONE`). Later runs
   on the same sessions reuse the cache: a 2-session Time run with 500 iterations takes about
@@ -164,8 +176,8 @@ IBL_FAKE=0 make worker
 - Fake and real sessions live side by side in the catalog (fake subjects are `FAKE01` to
   `FAKE06`); sync only adds or updates rows. Keep each experiment to one kind, and run the API
   and the worker in the matching mode: a worker started with `IBL_FAKE=0` cannot preprocess
-  fake sessions and vice versa (the run fails with a message saying so), and an API in the wrong
-  mode cannot make splits (Save shows the error).
+  fake sessions and vice versa (the model fails with a message saying so), and an API in the
+  wrong mode cannot load their trials (Save in the pool panel shows the error).
 - ONE writes its settings to `~/.one` and warns that the shared public account will be retired
   at some point; register your own account on openalyx if it stops working. It also prints
   `ALFWarning`s about multiple dataset revisions (it picks the latest; harmless).
@@ -195,21 +207,24 @@ IBL_FAKE=0 make worker
 | `backend/.env` | `CORS_ORIGINS` | Comma-separated allowed origins, e.g. `http://localhost:3000` |
 | `frontend/.env.local` | `NEXT_PUBLIC_API_URL` | `http://localhost:8000` |
 
-## Known limits (v0)
+## Known limits (v1, phase 1)
 
 - Trials are concatenated before CEBRA training, so CEBRA's time offsets can pair bins across a
   trial boundary.
 - Hybrid mode cannot use a discrete label: CEBRA 0.6.1's sklearn API does not implement that
   combination, so the API rejects it.
-- A group needs at least `batch_size` rows (time bins; 75 per trial with the default window);
-  otherwise that run fails with a message.
-- Splits are a plain seeded 50/50 random split of the valid trials (not stratified by choice or
+- A model needs at least `batch_size` rows (time bins; 75 per trial with the default window);
+  otherwise it fails with a message.
+- No merge yet: every source of a dataset trains its own model. The `binning` operation and
+  comparison phases come in phase 2 (see `docs/v1-data-design.md`); until then the pool's
+  binning applies to every dataset.
+- Trial splits are a plain seeded random split of the valid trials (not stratified by choice or
   contrast). A trial is valid when its stimulus, first-movement and feedback times all exist.
-- Runs cannot be cancelled or re-run, and the app has no results view yet: read the outputs
-  from `DATA_DIR/runs/<run_id>/` (each `run_outputs` row has the embedding and model paths).
-- One worker at a time. The worker-online dot uses a 15 s heartbeat, so a worker killed with
-  `kill -9` still shows online for up to 15 s.
-- The comparison editor's catalog shows at most 2000 rows per filter (the API's default limit);
+- Models cannot be cancelled, and the app has no results view yet: read the outputs from
+  `DATA_DIR/models/<model_id>/` (the model panel shows the paths).
+- The worker-online dot uses a 15 s heartbeat, so a worker killed with `kill -9` still shows
+  online for up to 15 s.
+- The pool editor's catalog shows at most 2000 rows per filter (the API's default limit);
   narrow the filters on a big real catalog.
 
 ## Troubleshooting
@@ -222,9 +237,9 @@ IBL_FAKE=0 make worker
   'cpsc-448' missing; run `make db-reset`"** or **"Database error. If the tables are
   missing..."**: the tables or the seed are missing; run `make db-reset`, then
   `make sync-catalog`.
-- **Empty Region filter / no catalog items in New comparison**: the catalog is empty (for
+- **Empty Region filter / no catalog items in Edit pool**: the catalog is empty (for
   example right after `make db-reset`); run `make sync-catalog`.
-- **Queued runs never start / "Worker offline"**: start `make worker`, in the same `IBL_FAKE`
+- **Queued models never start / "Worker offline"**: start `make worker`, in the same `IBL_FAKE`
   mode as the experiment's data.
 - **Sandboxed shells (e.g. AI coding agents):** ONE writes `~/.one`, the worker and the sync
   write to `DATA_DIR` and `ONE_CACHE_DIR` under your home folder, and the servers bind local
@@ -236,9 +251,9 @@ IBL_FAKE=0 make worker
   folder in Applications, or `export SSL_CERT_FILE="$(backend/.venv/bin/python -m certifi)"`.
 - **Disk full:** check `df -h`. The ONE cache (`ONE_CACHE_DIR`) grows by about 0.5-0.7 GB per
   real probe; delete session folders there to free space (they are downloaded again when
-  needed). `DATA_DIR/preprocess/` is a cache and safe to delete; `DATA_DIR/runs/` holds run
-  outputs. If Docker runs out of space while pulling the Supabase image, free space and run
-  `make db` again.
+  needed). `DATA_DIR/preprocess/` is a cache and safe to delete; `DATA_DIR/models/` holds the
+  trained models (v0.1 runs stay in `DATA_DIR/runs/`). If Docker runs out of space while
+  pulling the Supabase image, free space and run `make db` again.
 - **Matplotlib cache warnings** from ibllib when your home folder is read-only: set
   `MPLCONFIGDIR=/tmp/mpl`.
 - **Port already in use:** another `make api` (8000) or `make web` (3000) is still running;

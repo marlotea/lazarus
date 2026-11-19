@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { ChevronsUpDown, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -39,18 +39,10 @@ import {
 } from "@/lib/api";
 import { groupItems, itemKey, type GroupBy, type GroupNode } from "@/lib/group-items";
 import { plural } from "@/lib/format";
+import { useDebouncedValue } from "@/lib/use-debounced-value";
 
 const ALL_LABS = "__all__";
 const DEBOUNCE_MS = 300;
-
-function useDebouncedValue<T>(value: T, ms: number): T {
-  const [debounced, setDebounced] = useState(value);
-  useEffect(() => {
-    const t = setTimeout(() => setDebounced(value), ms);
-    return () => clearTimeout(t);
-  }, [value, ms]);
-  return debounced;
-}
 
 type Props = {
   /** Checked items, by `itemKey`. */

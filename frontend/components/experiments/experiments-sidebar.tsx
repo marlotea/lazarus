@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ExperimentDialog } from "@/components/experiments/experiment-dialog";
 import { api, queryKeys } from "@/lib/api";
-import { comparisonsAndRuns } from "@/lib/format";
+import { datasetsAndModels } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 const FRAME =
@@ -90,7 +90,7 @@ export function ExperimentsSidebar() {
                     )}
                   >
                     <span className={cn("truncate", active && "font-medium")}>{e.title}</span>
-                    <span className="text-xs text-zinc-500">{comparisonsAndRuns(e)}</span>
+                    <span className="text-xs text-zinc-500">{datasetsAndModels(e)}</span>
                   </Link>
                 </li>
               );

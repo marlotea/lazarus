@@ -13,11 +13,14 @@ export interface paths {
         };
         /**
          * List Experiments
-         * @description All experiments, newest first, with comparison and run counts.
+         * @description All experiments, newest first, with dataset and model counts.
          */
         get: operations["list_experiments_api_experiments_get"];
         put?: never;
-        /** Create Experiment */
+        /**
+         * Create Experiment
+         * @description A new experiment with an empty pool on the default binning.
+         */
         post: operations["create_experiment_api_experiments_post"];
         delete?: never;
         options?: never;
@@ -46,6 +49,117 @@ export interface paths {
         patch: operations["update_experiment_api_experiments__experiment_id__patch"];
         trace?: never;
     };
+    "/api/experiments/{experiment_id}/data": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Data
+         * @description The pool and every dataset resolved: sources, units and trials of each.
+         */
+        get: operations["get_data_api_experiments__experiment_id__data_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/experiments/{experiment_id}/pool": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Save Pool
+         * @description Replace the pool's items and binning defaults. Sessions new to the app have their trials
+         *     loaded first (from IBL, so this can be slow); 502 if that fails. Datasets keep their
+         *     operations and resolve against the new pool.
+         */
+        put: operations["save_pool_api_experiments__experiment_id__pool_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/experiments/{experiment_id}/datasets/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview Dataset
+         * @description What a dataset would hold, without saving it: one part, or groups A and B.
+         */
+        post: operations["preview_dataset_api_experiments__experiment_id__datasets_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/experiments/{experiment_id}/datasets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Dataset
+         * @description One dataset, or both outputs of a split ("<name> · A", "<name> · B"). 409 if a name is
+         *     taken; 422 for a parent outside the experiment. A split by trials stores each session's
+         *     assignment.
+         */
+        post: operations["create_dataset_api_experiments__experiment_id__datasets_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/experiments/{experiment_id}/datasets/{dataset_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Update Dataset
+         * @description Edit a dataset, or both outputs of its split together. The operation keeps its number of
+         *     outputs (422 otherwise), and the parent cannot be the dataset or one below it. A new
+         *     operation or parent draws new trial assignments; trained models keep their snapshot.
+         */
+        put: operations["update_dataset_api_experiments__experiment_id__datasets__dataset_id__put"];
+        post?: never;
+        /**
+         * Delete Dataset
+         * @description Delete a dataset (both outputs, for a split) and every dataset below it. 409 while a
+         *     comparison uses one of them. Trained models stay; their runs keep listing them.
+         */
+        delete: operations["delete_dataset_api_experiments__experiment_id__datasets__dataset_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/experiments/{experiment_id}/comparisons": {
         parameters: {
             query?: never;
@@ -55,15 +169,13 @@ export interface paths {
         };
         /**
          * List Comparisons
-         * @description The experiment's comparisons, oldest first. Members are ordered by subject, session
-         *     date, session and region.
+         * @description The experiment's comparisons, oldest first.
          */
         get: operations["list_comparisons_api_experiments__experiment_id__comparisons_get"];
         put?: never;
         /**
          * Create Comparison
-         * @description New comparison. 409 if the name is used in the experiment, 422 for items not in the
-         *     catalog. A random split makes a split for each of its sessions.
+         * @description Dataset A vs dataset B, both of this experiment (422 otherwise). 409 for a taken name.
          */
         post: operations["create_comparison_api_experiments__experiment_id__comparisons_post"];
         delete?: never;
@@ -80,39 +192,14 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /**
-         * Replace Comparison
-         * @description Replace name, kind and members. A session kept in a random split keeps its split.
-         */
+        /** Replace Comparison */
         put: operations["replace_comparison_api_experiments__experiment_id__comparisons__comparison_id__put"];
         post?: never;
         /**
          * Delete Comparison
-         * @description Delete a comparison and its splits. Finished runs keep their snapshot; a queued or
-         *     running run still needs the splits, so it blocks the delete (409).
+         * @description Delete the pair. Its datasets and their models stay.
          */
         delete: operations["delete_comparison_api_experiments__experiment_id__comparisons__comparison_id__delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/experiments/{experiment_id}/comparisons/{comparison_id}/splits/{eid}/reshuffle": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Reshuffle Split
-         * @description New split with a new seed for one session of a random split; the session's members
-         *     move to it. The old split row stays, so runs that used it keep pointing at it.
-         */
-        post: operations["reshuffle_split_api_experiments__experiment_id__comparisons__comparison_id__splits__eid__reshuffle_post"];
-        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -167,12 +254,32 @@ export interface paths {
         };
         /**
          * Cebra Schema
-         * @description JSON Schema of each mode's CEBRA params and of the preprocessing params, built from
-         *     the Pydantic models. The mode's hidden CEBRA arguments are not part of it.
+         * @description JSON Schema of each mode's CEBRA params and of the pool's binning, built from the
+         *     Pydantic models. The mode's hidden CEBRA arguments are not part of it.
          */
         get: operations["cebra_schema_api_cebra_schema_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/experiments/{experiment_id}/runs/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Plan Run
+         * @description The models queueing this would ask for, and which of them it would reuse.
+         */
+        post: operations["plan_run_api_experiments__experiment_id__runs_plan_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -188,18 +295,17 @@ export interface paths {
         };
         /**
          * List Runs
-         * @description The experiment's runs, newest first.
+         * @description The experiment's runs, newest first, with the status their models add up to.
          */
         get: operations["list_runs_api_experiments__experiment_id__runs_get"];
         put?: never;
         /**
          * Create Run
-         * @description Queue a CEBRA run on the chosen comparisons of the experiment.
+         * @description Queue one config on the chosen datasets of the experiment.
          *
-         *     Validates `params` against the mode's model and `preprocess` (422), rejects a name
-         *     already used in the experiment (409) and comparisons of another experiment or without
-         *     data (422), snapshots one entry per model (each member of each comparison, with its
-         *     split) into `inputs`, and inserts the run as `queued` with `progress.total` = models.
+         *     Validates `params` against the mode's model (422), rejects a name already used in the
+         *     experiment (409) and datasets of another experiment or without data (422). Inserts the run
+         *     and one `run_models` row per model, creating the models the workspace does not have.
          */
         post: operations["create_run_api_experiments__experiment_id__runs_post"];
         delete?: never;
@@ -217,10 +323,49 @@ export interface paths {
         };
         /**
          * Get Run
-         * @description One run with catalog info and split seeds for its snapshot entries, and the models
-         *     trained so far.
+         * @description One run and its models; each model's uses say which of them this run reused.
          */
         get: operations["get_run_api_experiments__experiment_id__runs__run_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/experiments/{experiment_id}/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Models
+         * @description Every model the experiment's runs asked for, newest first.
+         */
+        get: operations["list_models_api_experiments__experiment_id__models_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/experiments/{experiment_id}/models/{model_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Model
+         * @description One model of the experiment: its dataset snapshot, config, outputs and error.
+         */
+        get: operations["get_model_api_experiments__experiment_id__models__model_id__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -253,6 +398,62 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AttributeSplitOp
+         * @description A takes the sources whose subject, session or region is in `a`; B those in `b`.
+         */
+        AttributeSplitOp: {
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "split";
+            /**
+             * By
+             * @constant
+             */
+            by: "attribute";
+            /**
+             * Field
+             * @enum {string}
+             */
+            field: "subject" | "session" | "region";
+            /** A */
+            a: string[];
+            /** B */
+            b: string[];
+        };
+        /**
+         * Binning
+         * @description A window plus the width of one time bin.
+         */
+        Binning: {
+            /**
+             * Align event
+             * @description Trial event the window is centred on.
+             * @default stimOn_times
+             * @enum {string}
+             */
+            align_event: "stimOn_times" | "firstMovement_times" | "feedback_times";
+            /**
+             * Window before (s)
+             * @description Seconds before the event.
+             * @default 0.5
+             */
+            pre_s: number;
+            /**
+             * Window after (s)
+             * @description Seconds after the event.
+             * @default 1
+             */
+            post_s: number;
+            /**
+             * Bin size (ms)
+             * @description Width of one time bin.
+             * @default 20
+             */
+            bin_size_ms: number;
+        };
         /**
          * CatalogItem
          * @description One catalog row: one Beryl region in one IBL session.
@@ -301,17 +502,20 @@ export interface components {
         };
         /**
          * CebraSchema
-         * @description JSON Schema of each mode's params and of the preprocessing params. Property order is
-         *     the order the form and the runs table use.
+         * @description JSON Schema of each mode's params and of the pool's binning. Property order is the order
+         *     the forms and the model tables use.
          */
         CebraSchema: {
             modes: components["schemas"]["CebraModeSchemas"];
-            /** Preprocess */
-            preprocess: {
+            /** Binning */
+            binning: {
                 [key: string]: unknown;
             };
         };
-        /** Comparison */
+        /**
+         * Comparison
+         * @description Dataset A vs dataset B.
+         */
         Comparison: {
             /**
              * Id
@@ -321,25 +525,90 @@ export interface components {
             /** Name */
             name: string;
             /**
-             * Kind
-             * @enum {string}
+             * Dataset A Id
+             * Format: uuid
              */
-            kind: "split" | "paired";
+            dataset_a_id: string;
+            /**
+             * Dataset B Id
+             * Format: uuid
+             */
+            dataset_b_id: string;
             /**
              * Created At
              * Format: date-time
              */
             created_at: string;
-            groups: components["schemas"]["ComparisonGroups"];
-            /** Splits */
-            splits: components["schemas"]["Split"][];
         };
-        /** ComparisonGroups */
-        ComparisonGroups: {
-            /** A */
-            A: components["schemas"]["Member"][];
-            /** B */
-            B: components["schemas"]["Member"][];
+        /** ComparisonWrite */
+        ComparisonWrite: {
+            /** Name */
+            name: string;
+            /**
+             * Dataset A Id
+             * Format: uuid
+             */
+            dataset_a_id: string;
+            /**
+             * Dataset B Id
+             * Format: uuid
+             */
+            dataset_b_id: string;
+        };
+        /** Dataset */
+        Dataset: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Parent Id */
+            parent_id: string | null;
+            /** Op */
+            op: components["schemas"]["SubsetOp"] | components["schemas"]["TrialSplitOp"] | components["schemas"]["AttributeSplitOp"];
+            /** Split Id */
+            split_id: string | null;
+            /** Split Group */
+            split_group: ("A" | "B") | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            summary: components["schemas"]["Summary"];
+            /** Sources */
+            sources: components["schemas"]["SourceInfo"][];
+        };
+        /**
+         * DatasetDraft
+         * @description An unsaved dataset. `dataset_id` (when editing) keeps its split's stored trials.
+         */
+        DatasetDraft: {
+            /** Parent Id */
+            parent_id?: string | null;
+            /** Op */
+            op: components["schemas"]["SubsetOp"] | components["schemas"]["TrialSplitOp"] | components["schemas"]["AttributeSplitOp"];
+            /** Dataset Id */
+            dataset_id?: string | null;
+        };
+        /** DatasetPreview */
+        DatasetPreview: {
+            /** Parts */
+            parts: components["schemas"]["PreviewPart"][];
+        };
+        /**
+         * DatasetWrite
+         * @description `name` names a split's outputs "<name> · A" and "<name> · B".
+         */
+        DatasetWrite: {
+            /** Name */
+            name: string;
+            /** Parent Id */
+            parent_id?: string | null;
+            /** Op */
+            op: components["schemas"]["SubsetOp"] | components["schemas"]["TrialSplitOp"] | components["schemas"]["AttributeSplitOp"];
         };
         /** Experiment */
         Experiment: {
@@ -362,10 +631,10 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
-            /** Comparison Count */
-            comparison_count: number;
-            /** Run Count */
-            run_count: number;
+            /** Dataset Count */
+            dataset_count: number;
+            /** Model Count */
+            model_count: number;
         };
         /** ExperimentCreate */
         ExperimentCreate: {
@@ -376,6 +645,12 @@ export interface components {
              * @default
              */
             description: string;
+        };
+        /** ExperimentData */
+        ExperimentData: {
+            pool: components["schemas"]["Pool"];
+            /** Datasets */
+            datasets: components["schemas"]["Dataset"][];
         };
         /**
          * ExperimentUpdate
@@ -415,10 +690,276 @@ export interface components {
             region: string;
         };
         /**
-         * Member
-         * @description One item of a group with its catalog info. `split_id` is set for split comparisons.
+         * ModelDetail
+         * @description A model with its frozen dataset snapshot and what training wrote.
          */
-        Member: {
+        ModelDetail: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Key */
+            key: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "time" | "behaviour" | "hybrid";
+            /** Params */
+            params: {
+                [key: string]: unknown;
+            };
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "succeeded" | "failed";
+            /** Error */
+            error: string | null;
+            /** Final Loss */
+            final_loss: number | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Started At */
+            started_at: string | null;
+            /** Finished At */
+            finished_at: string | null;
+            /** Sources */
+            sources: components["schemas"]["SourceInfo"][];
+            /** Uses */
+            uses: components["schemas"]["ModelUse"][];
+            /** Merge */
+            merge: string;
+            window: components["schemas"]["Window"];
+            /** Bin Size Ms */
+            bin_size_ms: number;
+            /** Output Dir */
+            output_dir: string | null;
+            /** Model Path */
+            model_path: string | null;
+            /** Outputs */
+            outputs: components["schemas"]["ModelOutput"][];
+        };
+        /** ModelOutput */
+        ModelOutput: {
+            /**
+             * Eid
+             * Format: uuid
+             */
+            eid: string;
+            /** Region */
+            region: string;
+            /** N Units */
+            n_units: number | null;
+            /** N Samples */
+            n_samples: number | null;
+            /** Embedding Path */
+            embedding_path: string | null;
+        };
+        /** ModelSummary */
+        ModelSummary: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Key */
+            key: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "time" | "behaviour" | "hybrid";
+            /** Params */
+            params: {
+                [key: string]: unknown;
+            };
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "succeeded" | "failed";
+            /** Error */
+            error: string | null;
+            /** Final Loss */
+            final_loss: number | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Started At */
+            started_at: string | null;
+            /** Finished At */
+            finished_at: string | null;
+            /** Sources */
+            sources: components["schemas"]["SourceInfo"][];
+            /** Uses */
+            uses: components["schemas"]["ModelUse"][];
+        };
+        /**
+         * ModelUse
+         * @description A run of this experiment that asked for the model, for one of its datasets.
+         */
+        ModelUse: {
+            /**
+             * Run Id
+             * Format: uuid
+             */
+            run_id: string;
+            /** Run Name */
+            run_name: string;
+            /** Dataset Id */
+            dataset_id: string | null;
+            /** Dataset Name */
+            dataset_name: string | null;
+            /** Reused */
+            reused: boolean;
+        };
+        /** PlannedModel */
+        PlannedModel: {
+            /**
+             * Dataset Id
+             * Format: uuid
+             */
+            dataset_id: string;
+            /** Key */
+            key: string;
+            source: components["schemas"]["SourceInfo"];
+            /** Model Id */
+            model_id: string | null;
+            /** Reused */
+            reused: boolean;
+        };
+        /**
+         * Pool
+         * @description Every item the experiment uses, on all its valid trials, and the binning defaults.
+         */
+        Pool: {
+            binning: components["schemas"]["Binning"];
+            /** Sources */
+            sources: components["schemas"]["SourceInfo"][];
+            summary: components["schemas"]["Summary"];
+        };
+        /** PoolWrite */
+        PoolWrite: {
+            /** Items */
+            items: components["schemas"]["ItemRef"][];
+            binning: components["schemas"]["Binning"];
+        };
+        /** PreviewPart */
+        PreviewPart: {
+            /** Split Group */
+            split_group: ("A" | "B") | null;
+            summary: components["schemas"]["Summary"];
+            /** Sources */
+            sources: components["schemas"]["SourceInfo"][];
+        };
+        /**
+         * Run
+         * @description A batch of models. Its status follows from theirs.
+         */
+        Run: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "time" | "behaviour" | "hybrid";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "succeeded" | "failed";
+            progress: components["schemas"]["RunProgress"];
+            /** Reused */
+            reused: number;
+        };
+        /** RunCreate */
+        RunCreate: {
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "time" | "behaviour" | "hybrid";
+            /** Dataset Ids */
+            dataset_ids: string[];
+            /** Params */
+            params?: {
+                [key: string]: unknown;
+            };
+            /** Name */
+            name: string;
+        };
+        /** RunDetail */
+        RunDetail: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "time" | "behaviour" | "hybrid";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "succeeded" | "failed";
+            progress: components["schemas"]["RunProgress"];
+            /** Reused */
+            reused: number;
+            /** Models */
+            models: components["schemas"]["ModelSummary"][];
+        };
+        /**
+         * RunPlan
+         * @description What queueing would do: one entry per model, and how many train vs are reused.
+         */
+        RunPlan: {
+            /** Models */
+            models: components["schemas"]["PlannedModel"][];
+            /** New */
+            new: number;
+            /** Reused */
+            reused: number;
+        };
+        /** RunProgress */
+        RunProgress: {
+            /** Done */
+            done: number;
+            /** Total */
+            total: number;
+        };
+        /**
+         * SourceInfo
+         * @description One session x region of a dataset with its catalog info and how many trials it uses.
+         */
+        SourceInfo: {
             /**
              * Eid
              * Format: uuid
@@ -435,305 +976,90 @@ export interface components {
              * Format: date
              */
             session_date: string;
-            /** N Good Units */
-            n_good_units: number;
-            /** Split Id */
-            split_id: string | null;
+            /** N Units */
+            n_units: number;
+            /** N Trials */
+            n_trials: number;
         };
         /**
-         * PairedComparisonWrite
-         * @description Two sets: group A and group B items are picked separately; each model trains on all
-         *     valid trials of its session.
+         * SubsetOp
+         * @description Keep the parent's sources that pass every filter given; a list passes any of its
+         *     values. No filter keeps everything.
          */
-        PairedComparisonWrite: {
+        SubsetOp: {
             /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
-             */
-            kind: "paired";
-            /** Name */
-            name: string;
-            /** Group A */
-            group_a: components["schemas"]["ItemRef"][];
-            /** Group B */
-            group_b: components["schemas"]["ItemRef"][];
-        };
-        /** Run */
-        Run: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /**
-             * Experiment Id
-             * Format: uuid
-             */
-            experiment_id: string;
-            /**
-             * Stage
+             * Kind
              * @constant
              */
-            stage: "cebra";
-            /** Name */
-            name: string;
-            /**
-             * Mode
-             * @enum {string}
-             */
-            mode: "time" | "behaviour" | "hybrid";
-            /** Params */
-            params: {
-                [key: string]: unknown;
-            };
-            /** Preprocess */
-            preprocess: {
-                [key: string]: unknown;
-            };
-            /** Inputs */
-            inputs: components["schemas"]["RunInput"][];
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "queued" | "running" | "succeeded" | "failed";
-            progress: components["schemas"]["RunProgress"];
-            /** Error */
-            error: string | null;
-            /** Output Dir */
-            output_dir: string | null;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /** Started At */
-            started_at: string | null;
-            /** Finished At */
-            finished_at: string | null;
+            kind: "subset";
+            /** Subjects */
+            subjects?: string[] | null;
+            /** Sessions */
+            sessions?: string[] | null;
+            /** Regions */
+            regions?: string[] | null;
+            /** Labs */
+            labs?: string[] | null;
+            /** Min Units */
+            min_units?: number | null;
+            /** Items */
+            items?: components["schemas"]["ItemRef"][] | null;
+        };
+        /** Summary */
+        Summary: {
+            /** Sessions */
+            sessions: number;
+            /** Regions */
+            regions: number;
+            /** Units */
+            units: number;
+            /** Trials */
+            trials: number;
+            /** Models */
+            models: number;
         };
         /**
-         * RunCreate
-         * @description Queue a run on the chosen comparisons. `params` and `preprocess` are validated against
-         *     the mode's model from `GET /api/cebra/schema`; omitted fields take their defaults.
-         *     Validation errors use `loc = ["body", "params" | "preprocess", <field>]`, so each maps
-         *     onto one form field.
+         * TrainRequest
+         * @description One config for several datasets. `params` is validated against the mode's model from
+         *     `GET /api/cebra/schema`; omitted fields take their defaults. Validation errors use
+         *     `loc = ["body", "params", <field>]`, so each maps onto one form field.
          */
-        RunCreate: {
-            /** Name */
-            name: string;
+        TrainRequest: {
             /**
              * Mode
              * @enum {string}
              */
             mode: "time" | "behaviour" | "hybrid";
-            /** Comparison Ids */
-            comparison_ids: string[];
+            /** Dataset Ids */
+            dataset_ids: string[];
             /** Params */
             params?: {
                 [key: string]: unknown;
             };
-            /** Preprocess */
-            preprocess?: {
-                [key: string]: unknown;
-            };
         };
-        /** RunDetail */
-        RunDetail: {
+        /**
+         * TrialSplitOp
+         * @description Each session's trials split at random: A takes `ratio` of them, B the rest. Both keep
+         *     every source.
+         */
+        TrialSplitOp: {
             /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /**
-             * Experiment Id
-             * Format: uuid
-             */
-            experiment_id: string;
-            /**
-             * Stage
+             * Kind
              * @constant
              */
-            stage: "cebra";
-            /** Name */
-            name: string;
+            kind: "split";
             /**
-             * Mode
-             * @enum {string}
+             * By
+             * @constant
              */
-            mode: "time" | "behaviour" | "hybrid";
-            /** Params */
-            params: {
-                [key: string]: unknown;
-            };
-            /** Preprocess */
-            preprocess: {
-                [key: string]: unknown;
-            };
-            /** Inputs */
-            inputs: components["schemas"]["RunDetailInput"][];
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "queued" | "running" | "succeeded" | "failed";
-            progress: components["schemas"]["RunProgress"];
-            /** Error */
-            error: string | null;
-            /** Output Dir */
-            output_dir: string | null;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /** Started At */
-            started_at: string | null;
-            /** Finished At */
-            finished_at: string | null;
-            /** Outputs */
-            outputs: components["schemas"]["RunOutput"][];
-        };
-        /**
-         * RunDetailInput
-         * @description A snapshot entry with its catalog info (null if the item left the catalog) and the
-         *     seed of its split (null without a split, or if the split was deleted with its
-         *     comparison).
-         */
-        RunDetailInput: {
-            /**
-             * Comparison Id
-             * Format: uuid
-             */
-            comparison_id: string;
-            /** Comparison Name */
-            comparison_name: string;
-            /**
-             * Split Group
-             * @enum {string}
-             */
-            split_group: "A" | "B";
-            /**
-             * Eid
-             * Format: uuid
-             */
-            eid: string;
-            /** Region */
-            region: string;
-            /** Split Id */
-            split_id: string | null;
-            /** Subject */
-            subject: string | null;
-            /** Lab */
-            lab: string | null;
-            /** Session Date */
-            session_date: string | null;
-            /** N Good Units */
-            n_good_units: number | null;
-            /** Split Seed */
-            split_seed: number | null;
-        };
-        /**
-         * RunInput
-         * @description One model of the run's input snapshot. `split_id` is the split the session had at queue
-         *     time (null: the model trains on all valid trials of the session).
-         */
-        RunInput: {
-            /**
-             * Comparison Id
-             * Format: uuid
-             */
-            comparison_id: string;
-            /** Comparison Name */
-            comparison_name: string;
-            /**
-             * Split Group
-             * @enum {string}
-             */
-            split_group: "A" | "B";
-            /**
-             * Eid
-             * Format: uuid
-             */
-            eid: string;
-            /** Region */
-            region: string;
-            /** Split Id */
-            split_id: string | null;
-        };
-        /**
-         * RunOutput
-         * @description One trained model.
-         */
-        RunOutput: {
-            /**
-             * Comparison Id
-             * Format: uuid
-             */
-            comparison_id: string;
-            /**
-             * Split Group
-             * @enum {string}
-             */
-            split_group: "A" | "B";
-            /**
-             * Eid
-             * Format: uuid
-             */
-            eid: string;
-            /** Region */
-            region: string;
-            /** N Units */
-            n_units: number | null;
-            /** N Samples */
-            n_samples: number | null;
-            /** Final Loss */
-            final_loss: number | null;
-        };
-        /** RunProgress */
-        RunProgress: {
-            /** Done */
-            done: number;
-            /** Total */
-            total: number;
-        };
-        /**
-         * Split
-         * @description A seeded random split of one session's valid trials into groups A and B.
-         */
-        Split: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /**
-             * Eid
-             * Format: uuid
-             */
-            eid: string;
+            by: "trials";
             /** Seed */
             seed: number;
-            /** N A */
-            n_a: number;
-            /** N B */
-            n_b: number;
-        };
-        /**
-         * SplitComparisonWrite
-         * @description Random split: every item is in both groups; each session's valid trials are split at
-         *     random 50/50, group A trains on half A and group B on half B.
-         */
-        SplitComparisonWrite: {
             /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
+             * Ratio
+             * @default 0.5
              */
-            kind: "split";
-            /** Name */
-            name: string;
-            /** Items */
-            items: components["schemas"]["ItemRef"][];
+            ratio: number;
         };
         /** ValidationError */
         ValidationError: {
@@ -747,6 +1073,31 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /**
+         * Window
+         * @description Seconds around one trial event.
+         */
+        Window: {
+            /**
+             * Align event
+             * @description Trial event the window is centred on.
+             * @default stimOn_times
+             * @enum {string}
+             */
+            align_event: "stimOn_times" | "firstMovement_times" | "feedback_times";
+            /**
+             * Window before (s)
+             * @description Seconds before the event.
+             * @default 0.5
+             */
+            pre_s: number;
+            /**
+             * Window after (s)
+             * @description Seconds after the event.
+             * @default 1
+             */
+            post_s: number;
         };
     };
     responses: never;
@@ -876,6 +1227,215 @@ export interface operations {
             };
         };
     };
+    get_data_api_experiments__experiment_id__data_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                experiment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExperimentData"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_pool_api_experiments__experiment_id__pool_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                experiment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PoolWrite"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExperimentData"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_dataset_api_experiments__experiment_id__datasets_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                experiment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DatasetDraft"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatasetPreview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_dataset_api_experiments__experiment_id__datasets_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                experiment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DatasetWrite"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Dataset"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_dataset_api_experiments__experiment_id__datasets__dataset_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                experiment_id: string;
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DatasetWrite"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Dataset"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_dataset_api_experiments__experiment_id__datasets__dataset_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                experiment_id: string;
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A comparison uses it */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_comparisons_api_experiments__experiment_id__comparisons_get: {
         parameters: {
             query?: never;
@@ -918,7 +1478,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["SplitComparisonWrite"] | components["schemas"]["PairedComparisonWrite"];
+                "application/json": components["schemas"]["ComparisonWrite"];
             };
         };
         responses: {
@@ -961,7 +1521,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["SplitComparisonWrite"] | components["schemas"]["PairedComparisonWrite"];
+                "application/json": components["schemas"]["ComparisonWrite"];
             };
         };
         responses: {
@@ -1010,46 +1570,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
-            };
-            /** @description A queued or running run uses it */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    reshuffle_split_api_experiments__experiment_id__comparisons__comparison_id__splits__eid__reshuffle_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                experiment_id: string;
-                comparison_id: string;
-                eid: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Split"];
-                };
             };
             /** @description Validation Error */
             422: {
@@ -1138,6 +1658,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CebraSchema"];
+                };
+            };
+        };
+    };
+    plan_run_api_experiments__experiment_id__runs_plan_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                experiment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrainRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunPlan"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -1234,6 +1789,69 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RunDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_models_api_experiments__experiment_id__models_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                experiment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelSummary"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_model_api_experiments__experiment_id__models__model_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                experiment_id: string;
+                model_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelDetail"];
                 };
             };
             /** @description Validation Error */

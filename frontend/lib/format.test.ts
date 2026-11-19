@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  comparisonsAndRuns,
+  datasetsAndModels,
   experimentMeta,
   formatDate,
   formatDuration,
@@ -23,9 +23,9 @@ describe("counts", () => {
   });
 
   it("builds the list and header lines", () => {
-    const e = { created_at: "2026-11-04T12:00:00Z", comparison_count: 2, run_count: 1 };
-    expect(comparisonsAndRuns(e)).toBe("2 comparisons · 1 run");
-    expect(experimentMeta(e)).toBe("Created Nov 4, 2026 · 2 comparisons · 1 run");
+    const e = { created_at: "2026-11-04T12:00:00Z", dataset_count: 3, model_count: 1 };
+    expect(datasetsAndModels(e)).toBe("3 datasets · 1 model");
+    expect(experimentMeta(e)).toBe("Created Nov 4, 2026 · 3 datasets · 1 model");
   });
 });
 

@@ -1,12 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { useForm, useWatch, type FieldErrors } from "react-hook-form";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronRight, Loader2, Plus } from "lucide-react";
+import { useForm, useWatch } from "react-hook-form";
+import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
+import { Loader2, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
   Form,
   FormControl,
@@ -16,100 +15,89 @@ import {
   FormMessage,
 } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
-import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { SchemaField } from "@/components/cebra/SchemaField";
 import { TreeCheckbox } from "@/components/data/grouped-tree";
-import { ErrorState } from "@/components/error-state";
-import { PanelBody, PanelFooter } from "@/components/panel";
-import { ApiError, api, errorMessage, queryKeys, type CebraSchema, type Comparison } from "@/lib/api";
-import { kindLabel, modelCount } from "@/lib/comparisons";
+import {
+  PanelBody,
+  PanelError,
+  PanelFooter,
+  PanelLoading,
+  PanelMessage,
+} from "@/components/panel";
+import {
+  ApiError,
+  api,
+  errorMessage,
+  queryKeys,
+  type CebraSchema,
+  type Comparison,
+  type Dataset,
+  type TrainRequest,
+} from "@/lib/api";
+import { sizeLine, treeRows } from "@/lib/datasets";
 import { plural } from "@/lib/format";
 import { setPanel } from "@/lib/panel";
+import {
+  useCebraSchema,
+  useComparisons,
+  useExperimentData,
+  useRefreshExperiment,
+  useRuns,
+} from "@/lib/queries";
 import {
   MODES,
   errorDetails,
   fieldFromLoc,
   initialValue,
   nextRunName,
-  preprocessSummary,
   toSubmitObject,
   type FieldValue,
   type JsonSchema,
   type Mode,
 } from "@/lib/schema-form";
+import { useDebouncedValue } from "@/lib/use-debounced-value";
 import { cn } from "@/lib/utils";
 
 const NAME_MAX = 100;
-export const DUPLICATE_NAME = "Name already used in this experiment";
+const PLAN_DEBOUNCE_MS = 300;
+const DUPLICATE_NAME = "Name already used in this experiment";
 
 type FormValues = {
-  comparison_ids: string[];
+  dataset_ids: string[];
   name: string;
   mode: Mode;
   params: Record<string, FieldValue>;
-  preprocess: Record<string, FieldValue>;
 };
 
-/** Side panel to queue a run: loads what the form needs, then renders it. */
-export function NewRunPanel({ experimentId }: { experimentId: string }) {
-  const schema = useQuery({
-    queryKey: queryKeys.cebraSchema,
-    queryFn: api.cebraSchema,
-    staleTime: Infinity,
-  });
-  const runs = useQuery({
-    queryKey: queryKeys.runs(experimentId),
-    queryFn: () => api.experiments.runs(experimentId),
-  });
-  const comparisons = useQuery({
-    queryKey: queryKeys.comparisons(experimentId),
-    queryFn: () => api.experiments.comparisons(experimentId),
-  });
-
-  const failed = [schema, runs, comparisons].filter((q) => q.isError);
-  if (failed.length) {
-    return (
-      <PanelBody>
-        <ErrorState
-          title="Could not load the run form"
-          error={failed[0].error}
-          onRetry={() => failed.forEach((q) => void q.refetch())}
-          retrying={failed.some((q) => q.isFetching)}
-        />
-      </PanelBody>
-    );
+/** Side panel to queue one config over several datasets as one run. */
+export function TrainPanel({ experimentId }: { experimentId: string }) {
+  const schema = useCebraSchema();
+  const runs = useRuns(experimentId);
+  const data = useExperimentData(experimentId);
+  const comparisons = useComparisons(experimentId);
+  const queries = [schema, runs, data, comparisons];
+  if (queries.some((q) => q.isError)) {
+    return <PanelError title="Could not load the training form" queries={queries} />;
   }
-  if (!schema.data || !runs.data || !comparisons.data) {
+  if (!schema.data || !runs.data || !data.data || !comparisons.data) return <PanelLoading />;
+  if (!data.data.datasets.length) {
     return (
-      <PanelBody>
-        <div className="grid gap-4 p-5" aria-busy="true" aria-label="Loading">
-          <Skeleton className="h-20" />
-          <Skeleton className="h-9 w-2/3" />
-          <Skeleton className="h-8 w-64" />
-          <Skeleton className="h-64" />
-        </div>
-      </PanelBody>
-    );
-  }
-  if (comparisons.data.length === 0) {
-    return (
-      <PanelBody className="px-5 py-10 text-center">
-        <p className="font-medium">No comparisons yet</p>
-        <p className="mt-1 text-zinc-500">A run trains the models of the comparisons it picks.</p>
-        <Button className="mt-4" onClick={() => setPanel({ kind: "new-comparison" })}>
+      <PanelMessage title="No datasets yet">
+        <p>Models train on datasets: a subset or a split of the pool.</p>
+        <Button className="mt-4" onClick={() => setPanel({ kind: "new-dataset" })}>
           <Plus aria-hidden />
-          New comparison
+          New dataset
         </Button>
-      </PanelBody>
+      </PanelMessage>
     );
   }
-
   return (
-    <NewRunFormBody
+    <TrainForm
       experimentId={experimentId}
       schema={schema.data}
       runNames={runs.data.map((r) => r.name)}
+      datasets={data.data.datasets}
       comparisons={comparisons.data}
     />
   );
@@ -135,16 +123,19 @@ function Section({
   );
 }
 
-function ComparisonOption({
-  comparison: c,
+function Option({
+  id,
   checked,
   onCheckedChange,
+  children,
+  end,
 }: {
-  comparison: Comparison;
-  checked: boolean;
+  id: string;
+  checked: boolean | "indeterminate";
   onCheckedChange: (checked: boolean) => void;
+  children: React.ReactNode;
+  end: React.ReactNode;
 }) {
-  const id = `run-comparison-${c.id}`;
   return (
     <li className="flex items-center gap-3 rounded-md py-1 hover:bg-zinc-50">
       <TreeCheckbox id={id} checked={checked} onCheckedChange={onCheckedChange} />
@@ -152,31 +143,28 @@ function ComparisonOption({
         htmlFor={id}
         className="flex min-w-0 flex-1 cursor-pointer flex-wrap items-baseline gap-x-2"
       >
-        <span className="font-medium">{c.name}</span>
-        <span className="text-zinc-500">{kindLabel(c.kind)}</span>
-        <span className="ml-auto font-mono text-xs text-zinc-500">
-          {plural(modelCount(c), "model")}
-        </span>
+        {children}
+        <span className="ml-auto font-mono text-xs text-zinc-500">{end}</span>
       </label>
     </li>
   );
 }
 
-function NewRunFormBody({
+function TrainForm({
   experimentId,
   schema,
   runNames,
+  datasets,
   comparisons,
 }: {
   experimentId: string;
   schema: CebraSchema;
   runNames: string[];
+  datasets: Dataset[];
   comparisons: Comparison[];
 }) {
-  const queryClient = useQueryClient();
+  const refresh = useRefreshExperiment(experimentId);
   const modeSchemas = schema.modes as Record<Mode, JsonSchema>;
-  const preSchema = schema.preprocess as JsonSchema;
-  const preProps = Object.entries(preSchema.properties ?? {});
 
   // Form state holds every mode's params, so a value typed in one mode survives a switch.
   const [defaultValues] = useState<FormValues>(() => {
@@ -186,22 +174,13 @@ function NewRunFormBody({
         if (!(key in params)) params[key] = initialValue(s);
       }
     }
-    const preprocess = Object.fromEntries(preProps.map(([k, s]) => [k, initialValue(s)]));
-    return {
-      comparison_ids: comparisons.map((c) => c.id),
-      name: nextRunName("time", runNames),
-      mode: "time",
-      params,
-      preprocess,
-    };
+    return { dataset_ids: [], name: nextRunName("time", runNames), mode: "time", params };
   });
-
   const form = useForm<FormValues>({ defaultValues });
-  const mode = useWatch({ control: form.control, name: "mode" });
-  const preValues = useWatch({ control: form.control, name: "preprocess" });
-  const picked = useWatch({ control: form.control, name: "comparison_ids" });
+  const values = useWatch({ control: form.control });
+  const mode = values.mode ?? "time";
+  const picked = values.dataset_ids ?? [];
   const nameEdited = useRef(false);
-  const [preOpen, setPreOpen] = useState(false);
 
   // Keep the suggested name free when the runs list refreshes, unless the user typed one.
   const takenNames = runNames.join("\n");
@@ -215,9 +194,35 @@ function NewRunFormBody({
   const labelProps = modeProps.filter(([, s]) => s["x-group"] === "labels");
   const modelProps = modeProps.filter(([, s]) => s["x-group"] !== "labels");
   const modeInfo = MODES.find((m) => m.value === mode)!;
-  const models = comparisons
-    .filter((c) => picked.includes(c.id))
-    .reduce((n, c) => n + modelCount(c), 0);
+
+  const request = (v: {
+    mode?: Mode;
+    dataset_ids?: string[];
+    params?: Record<string, unknown>;
+  }): TrainRequest => ({
+    mode: v.mode ?? "time",
+    dataset_ids: v.dataset_ids ?? [],
+    params: toSubmitObject(modeSchemas[v.mode ?? "time"], v.params),
+  });
+  // Debounced as text: a new object each render would never settle.
+  const planText = useDebouncedValue(JSON.stringify(request(values)), PLAN_DEBOUNCE_MS);
+  const planBody = JSON.parse(planText) as TrainRequest;
+  const plan = useQuery({
+    queryKey: [...queryKeys.runs(experimentId), "plan", planText],
+    queryFn: () => api.experiments.planRun(experimentId, planBody),
+    enabled: planBody.dataset_ids.length > 0,
+    placeholderData: keepPreviousData,
+    retry: false,
+    meta: { silent: true },
+  });
+
+  function setDatasets(ids: string[], checked: boolean) {
+    const current = form.getValues("dataset_ids");
+    const next = checked
+      ? [...new Set([...current, ...ids])]
+      : current.filter((id) => !ids.includes(id));
+    form.setValue("dataset_ids", next, { shouldValidate: form.formState.isSubmitted });
+  }
 
   function changeMode(next: Mode) {
     form.setValue("mode", next);
@@ -225,14 +230,6 @@ function NewRunFormBody({
       form.setValue("name", nextRunName(next, runNames));
       form.clearErrors("name");
     }
-  }
-
-  function isFormField(field: string): field is keyof FormValues | `params.${string}` {
-    const [section, key] = field.split(".");
-    if (field === "name" || field === "mode" || field === "comparison_ids") return true;
-    if (section === "params") return modeProps.some(([k]) => k === key);
-    if (section === "preprocess") return preProps.some(([k]) => k === key);
-    return false;
   }
 
   function showServerErrors(err: unknown) {
@@ -245,8 +242,11 @@ function NewRunFormBody({
       let first = true;
       for (const d of errorDetails(err.body)) {
         const field = fieldFromLoc(d.loc);
-        if (field && isFormField(field)) {
-          if (field.startsWith("preprocess.")) setPreOpen(true);
+        const known =
+          field === "name" ||
+          field === "dataset_ids" ||
+          (field?.startsWith("params.") && modeProps.some(([k]) => `params.${k}` === field));
+        if (known) {
           form.setError(
             field as keyof FormValues,
             { type: "server", message: d.msg ?? "Invalid value" },
@@ -260,67 +260,82 @@ function NewRunFormBody({
       if (other.length) toast.error(other.join(". "));
       return;
     }
-    toast.error(errorMessage(err, "Could not queue the run"));
+    toast.error(errorMessage(err, "Could not queue the models"));
   }
 
   const mutation = useMutation({
-    mutationFn: (values: FormValues) =>
-      api.experiments.createRun(experimentId, {
-        comparison_ids: values.comparison_ids,
-        name: values.name.trim(),
-        mode: values.mode,
-        params: toSubmitObject(modeSchemas[values.mode], values.params),
-        preprocess: toSubmitObject(preSchema, values.preprocess),
-      }),
+    mutationFn: (v: FormValues) =>
+      api.experiments.createRun(experimentId, { ...request(v), name: v.name.trim() }),
     onSuccess: async (run) => {
-      toast.success("Run queued");
+      const fresh = run.progress.total - run.reused;
+      const reused = run.reused ? `, reused ${run.reused}` : "";
+      toast.success(`Queued ${plural(fresh, "model")}${reused}`);
       setPanel({ kind: "run", id: run.id });
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: queryKeys.experiment(experimentId) }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.experiments, exact: true }),
-      ]);
+      await refresh();
     },
     onError: showServerErrors,
   });
 
-  function onInvalid(errors: FieldErrors<FormValues>) {
-    if (errors.preprocess) setPreOpen(true);
-  }
+  const planned = plan.data && picked.length > 0 && !plan.isError ? plan.data : null;
 
   return (
     <Form {...form}>
       <form
-        onSubmit={form.handleSubmit((values) => mutation.mutate(values), onInvalid)}
+        onSubmit={form.handleSubmit((v) => mutation.mutate(v))}
         noValidate
         className="flex min-h-0 flex-1 flex-col"
-        data-testid="new-run-form"
+        data-testid="train-form"
       >
         <PanelBody>
           <FormField
             control={form.control}
-            name="comparison_ids"
-            rules={{ validate: (ids) => ids.length > 0 || "Pick at least one comparison" }}
-            render={({ field }) => (
+            name="dataset_ids"
+            rules={{ validate: (ids) => ids.length > 0 || "Pick at least one dataset" }}
+            render={() => (
               <FormItem className="gap-0 border-b border-zinc-200 px-5 py-5">
                 <fieldset>
-                  <legend className="mb-3 text-[15px] font-semibold">Data</legend>
-                  <ul className="grid gap-1" role="list" data-testid="run-comparisons">
-                    {comparisons.map((c) => (
-                      <ComparisonOption
-                        key={c.id}
-                        comparison={c}
-                        checked={field.value.includes(c.id)}
-                        onCheckedChange={(checked) =>
-                          field.onChange(
-                            checked
-                              ? [...field.value, c.id]
-                              : field.value.filter((id) => id !== c.id),
-                          )
-                        }
-                      />
+                  <legend className="mb-3 text-[15px] font-semibold">Datasets</legend>
+                  <ul className="grid gap-1" role="list" data-testid="train-datasets">
+                    {treeRows(datasets).map(({ dataset: d, depth }) => (
+                      <Option
+                        key={d.id}
+                        id={`train-dataset-${d.id}`}
+                        checked={picked.includes(d.id)}
+                        onCheckedChange={(checked) => setDatasets([d.id], checked)}
+                        end={plural(d.summary.models, "model")}
+                      >
+                        <span className="font-medium" style={{ paddingLeft: depth * 16 }}>
+                          {d.name}
+                        </span>
+                        <span className="text-[13px] text-zinc-500">{sizeLine(d.summary)}</span>
+                      </Option>
                     ))}
                   </ul>
                 </fieldset>
+                {comparisons.length > 0 && (
+                  <fieldset className="mt-4">
+                    <legend className="mb-2 text-[13px] font-semibold text-zinc-500">
+                      Or pick comparisons (adds both datasets)
+                    </legend>
+                    <ul className="grid gap-1" role="list" data-testid="train-comparisons">
+                      {comparisons.map((c) => {
+                        const ids = [c.dataset_a_id, c.dataset_b_id];
+                        const n = ids.filter((id) => picked.includes(id)).length;
+                        return (
+                          <Option
+                            key={c.id}
+                            id={`train-comparison-${c.id}`}
+                            checked={n === 2 ? true : n === 1 ? "indeterminate" : false}
+                            onCheckedChange={(checked) => setDatasets(ids, checked)}
+                            end="A + B"
+                          >
+                            <span className="font-medium">{c.name}</span>
+                          </Option>
+                        );
+                      })}
+                    </ul>
+                  </fieldset>
+                )}
                 <FormMessage className="mt-2 text-xs" />
               </FormItem>
             )}
@@ -389,46 +404,24 @@ function NewRunFormBody({
             </Section>
           )}
 
-          <Section title="Model and training">
+          <Section title="Model and training" className="border-b-0">
             <div className="grid gap-x-5 gap-y-4 sm:grid-cols-2">
               {modelProps.map(([key, s]) => (
                 <SchemaField key={key} name={`params.${key}`} schema={s} control={form.control} />
               ))}
             </div>
           </Section>
-
-          <Collapsible open={preOpen} onOpenChange={setPreOpen}>
-            <CollapsibleTrigger className="group flex w-full items-start gap-2 px-5 py-4 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
-              <ChevronRight
-                className="mt-0.5 size-4 shrink-0 text-zinc-500 transition-transform group-data-[state=open]:rotate-90"
-                aria-hidden
-              />
-              <span className="grid min-w-0 gap-0.5">
-                <span className="text-[15px] font-semibold">Preprocessing</span>
-                <span
-                  className="truncate font-mono text-xs text-zinc-500"
-                  data-testid="preprocess-summary"
-                >
-                  {preprocessSummary(preValues)}
-                </span>
-              </span>
-            </CollapsibleTrigger>
-            {/* Kept mounted while closed so its fields still validate. */}
-            <CollapsibleContent forceMount className="px-5 pb-5 data-[state=closed]:hidden">
-              <div className="grid gap-x-5 gap-y-4 sm:grid-cols-2">
-                {preProps.map(([key, s]) => (
-                  <div key={key} className={cn(s.type === "boolean" && "sm:col-span-2")}>
-                    <SchemaField name={`preprocess.${key}`} schema={s} control={form.control} />
-                  </div>
-                ))}
-              </div>
-            </CollapsibleContent>
-          </Collapsible>
         </PanelBody>
 
         <PanelFooter>
-          <p className="text-[13px] text-zinc-600" aria-live="polite" data-testid="run-summary">
-            Trains {plural(models, "model")}
+          <p className="text-[13px] text-zinc-600" aria-live="polite" data-testid="train-plan">
+            {!picked.length
+              ? "Pick datasets to train"
+              : planned
+                ? `Trains ${plural(planned.new, "new model")} · reuses ${planned.reused}`
+                : plan.isError
+                  ? errorMessage(plan.error, "Cannot count the models")
+                  : "Counting models…"}
           </p>
           <div className="flex gap-2">
             <Button type="button" variant="outline" onClick={() => setPanel(null)}>
@@ -436,7 +429,7 @@ function NewRunFormBody({
             </Button>
             <Button type="submit" disabled={mutation.isPending}>
               {mutation.isPending && <Loader2 className="animate-spin" aria-hidden />}
-              Queue run
+              Queue
             </Button>
           </div>
         </PanelFooter>

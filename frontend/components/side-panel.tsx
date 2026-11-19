@@ -4,9 +4,12 @@ import { useEffect, useRef } from "react";
 import { useParams } from "next/navigation";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { RunDetailPanel } from "@/components/cebra/RunDetail";
-import { NewRunPanel } from "@/components/cebra/NewRunForm";
 import { ComparisonEditor } from "@/components/comparisons/comparison-editor";
+import { DatasetEditor } from "@/components/data/dataset-editor";
+import { PoolEditor } from "@/components/data/pool-editor";
+import { ModelDetailPanel } from "@/components/models/model-detail";
+import { RunDetailPanel } from "@/components/models/run-detail";
+import { TrainPanel } from "@/components/models/train-panel";
 import { useActivePanel } from "@/components/panel";
 import { panelParam, setPanel, type Panel, type PanelKind } from "@/lib/panel";
 
@@ -18,6 +21,20 @@ type Entry<K extends PanelKind> = {
 
 /** Every panel the experiment page can open. */
 const PANELS: { [K in PanelKind]: Entry<K> } = {
+  pool: {
+    title: "Edit pool",
+    render: (experimentId) => <PoolEditor experimentId={experimentId} />,
+  },
+  "new-dataset": {
+    title: "New dataset",
+    render: (experimentId, p) => (
+      <DatasetEditor experimentId={experimentId} parentId={p.parentId} />
+    ),
+  },
+  dataset: {
+    title: "Edit dataset",
+    render: (experimentId, p) => <DatasetEditor experimentId={experimentId} datasetId={p.id} />,
+  },
   "new-comparison": {
     title: "New comparison",
     render: (experimentId) => <ComparisonEditor experimentId={experimentId} />,
@@ -26,9 +43,13 @@ const PANELS: { [K in PanelKind]: Entry<K> } = {
     title: "Edit comparison",
     render: (experimentId, p) => <ComparisonEditor experimentId={experimentId} comparisonId={p.id} />,
   },
-  "new-run": {
-    title: "New run",
-    render: (experimentId) => <NewRunPanel experimentId={experimentId} />,
+  train: {
+    title: "Train models",
+    render: (experimentId) => <TrainPanel experimentId={experimentId} />,
+  },
+  model: {
+    title: "Model details",
+    render: (experimentId, p) => <ModelDetailPanel experimentId={experimentId} modelId={p.id} />,
   },
   run: {
     title: "Run details",

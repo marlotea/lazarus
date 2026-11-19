@@ -15,16 +15,16 @@ export function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
 
-type Counts = { comparison_count: number; run_count: number };
+type Counts = { dataset_count: number; model_count: number };
 
-/** List row: `2 comparisons · 3 runs`. */
-export function comparisonsAndRuns(e: Counts): string {
-  return `${plural(e.comparison_count, "comparison")} · ${plural(e.run_count, "run")}`;
+/** List row: `3 datasets · 8 models`. */
+export function datasetsAndModels(e: Counts): string {
+  return `${plural(e.dataset_count, "dataset")} · ${plural(e.model_count, "model")}`;
 }
 
-/** Experiment header: `Created Nov 4, 2026 · 2 comparisons · 3 runs`. */
+/** Experiment header: `Created Nov 4, 2026 · 3 datasets · 8 models`. */
 export function experimentMeta(e: Counts & { created_at: string }): string {
-  return `Created ${formatDate(e.created_at)} · ${comparisonsAndRuns(e)}`;
+  return `Created ${formatDate(e.created_at)} · ${datasetsAndModels(e)}`;
 }
 
 /** `45 s`, `3 min 05 s`, `2 h 10 min`. */

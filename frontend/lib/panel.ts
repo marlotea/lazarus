@@ -2,26 +2,36 @@
 // reload and has a link. Opening one replaces the current one.
 
 export type Panel =
+  | { kind: "pool" }
+  | { kind: "new-dataset"; parentId?: string }
+  | { kind: "dataset"; id: string }
   | { kind: "new-comparison" }
   | { kind: "comparison"; id: string }
-  | { kind: "new-run" }
+  | { kind: "train" }
+  | { kind: "model"; id: string }
   | { kind: "run"; id: string };
 
 export type PanelKind = Panel["kind"];
 
 export const PANEL_PARAM = "panel";
 
-/** `new-run` -> `{kind: "new-run"}`, `run:<id>` -> `{kind: "run", id}`; null when absent or
- *  not a panel. */
+const BARE: readonly string[] = ["pool", "new-comparison", "train"];
+const WITH_ID: readonly string[] = ["dataset", "comparison", "model", "run"];
+
+/** `train` -> `{kind: "train"}`, `run:<id>` -> `{kind: "run", id}`, `new-dataset:<id>` ->
+ *  a new dataset under that parent; null when absent or not a panel. */
 export function parsePanel(value: string | null): Panel | null {
-  if (value === "new-comparison" || value === "new-run") return { kind: value };
-  const m = /^(comparison|run):(.+)$/.exec(value ?? "");
-  if (!m) return null;
-  return { kind: m[1] as "comparison" | "run", id: m[2] };
+  const [kind, ...rest] = (value ?? "").split(":");
+  const arg = rest.join(":");
+  if (kind === "new-dataset") return arg ? { kind, parentId: arg } : { kind };
+  if (BARE.includes(kind) && !rest.length) return { kind } as Panel;
+  if (WITH_ID.includes(kind) && arg) return { kind, id: arg } as Panel;
+  return null;
 }
 
 export function panelParam(panel: Panel): string {
-  return "id" in panel ? `${panel.kind}:${panel.id}` : panel.kind;
+  const arg = panel.kind === "new-dataset" ? panel.parentId : "id" in panel ? panel.id : undefined;
+  return arg ? `${panel.kind}:${arg}` : panel.kind;
 }
 
 /** Open `panel` (or close with null) on the current page. Next.js syncs `useSearchParams` with
