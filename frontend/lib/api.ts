@@ -75,12 +75,19 @@ export type CatalogRegion = Schemas["CatalogRegion"];
 export type Experiment = Schemas["Experiment"];
 export type ExperimentCreate = Schemas["ExperimentCreate"];
 export type ExperimentUpdate = Schemas["ExperimentUpdate"];
-export type ExperimentItem = Schemas["ExperimentItem"];
+export type Comparison = Schemas["Comparison"];
+export type ComparisonKind = Comparison["kind"];
+export type ComparisonWrite = Schemas["SplitComparisonWrite"] | Schemas["PairedComparisonWrite"];
+export type Member = Schemas["Member"];
 export type ItemRef = Schemas["ItemRef"];
 export type Split = Schemas["Split"];
 export type Run = Schemas["Run"];
 export type RunCreate = Schemas["RunCreate"];
 export type RunStatus = Run["status"];
+export type RunInput = Schemas["RunInput"];
+export type RunDetail = Schemas["RunDetail"];
+export type RunDetailInput = Schemas["RunDetailInput"];
+export type RunOutput = Schemas["RunOutput"];
 export type CebraSchema = Schemas["CebraSchema"];
 
 export type CatalogQuery = {
@@ -103,6 +110,10 @@ export function toQuery(params: Record<string, string | number | string[] | unde
   return qs ? `?${qs}` : "";
 }
 
+const exp = (id: string) => `/api/experiments/${encodeURIComponent(id)}`;
+const comparison = (id: string, comparisonId: string) =>
+  `${exp(id)}/comparisons/${encodeURIComponent(comparisonId)}`;
+
 export const api = {
   health: () => apiFetch<Health>("/api/health"),
   catalogItems: (q: CatalogQuery = {}) =>
@@ -111,32 +122,37 @@ export const api = {
   cebraSchema: () => apiFetch<CebraSchema>("/api/cebra/schema"),
   experiments: {
     list: () => apiFetch<Experiment[]>("/api/experiments"),
-    get: (id: string) => apiFetch<Experiment>(`/api/experiments/${encodeURIComponent(id)}`),
+    get: (id: string) => apiFetch<Experiment>(exp(id)),
     create: (body: ExperimentCreate) =>
       apiFetch<Experiment>("/api/experiments", { method: "POST", body: JSON.stringify(body) }),
     update: (id: string, body: ExperimentUpdate) =>
-      apiFetch<Experiment>(`/api/experiments/${encodeURIComponent(id)}`, {
+      apiFetch<Experiment>(exp(id), {
         method: "PATCH",
         body: JSON.stringify(body),
       }),
-    items: (id: string) =>
-      apiFetch<ExperimentItem[]>(`/api/experiments/${encodeURIComponent(id)}/items`),
-    replaceItems: (id: string, items: ItemRef[]) =>
-      apiFetch<ExperimentItem[]>(`/api/experiments/${encodeURIComponent(id)}/items`, {
-        method: "PUT",
-        body: JSON.stringify({ items }),
-      }),
-    reshuffle: (id: string, eid: string) =>
-      apiFetch<Split>(
-        `/api/experiments/${encodeURIComponent(id)}/splits/${encodeURIComponent(eid)}/reshuffle`,
-        { method: "POST" },
-      ),
-    runs: (id: string) => apiFetch<Run[]>(`/api/experiments/${encodeURIComponent(id)}/runs`),
-    createRun: (id: string, body: RunCreate) =>
-      apiFetch<Run>(`/api/experiments/${encodeURIComponent(id)}/runs`, {
+    comparisons: (id: string) => apiFetch<Comparison[]>(`${exp(id)}/comparisons`),
+    createComparison: (id: string, body: ComparisonWrite) =>
+      apiFetch<Comparison>(`${exp(id)}/comparisons`, {
         method: "POST",
         body: JSON.stringify(body),
       }),
+    updateComparison: (id: string, comparisonId: string, body: ComparisonWrite) =>
+      apiFetch<Comparison>(comparison(id, comparisonId), {
+        method: "PUT",
+        body: JSON.stringify(body),
+      }),
+    deleteComparison: (id: string, comparisonId: string) =>
+      apiFetch<null>(comparison(id, comparisonId), { method: "DELETE" }),
+    reshuffle: (id: string, comparisonId: string, eid: string) =>
+      apiFetch<Split>(
+        `${comparison(id, comparisonId)}/splits/${encodeURIComponent(eid)}/reshuffle`,
+        { method: "POST" },
+      ),
+    runs: (id: string) => apiFetch<Run[]>(`${exp(id)}/runs`),
+    run: (id: string, runId: string) =>
+      apiFetch<RunDetail>(`${exp(id)}/runs/${encodeURIComponent(runId)}`),
+    createRun: (id: string, body: RunCreate) =>
+      apiFetch<Run>(`${exp(id)}/runs`, { method: "POST", body: JSON.stringify(body) }),
   },
 };
 
@@ -144,11 +160,12 @@ export const api = {
 export const queryKeys = {
   experiments: ["experiments"] as const,
   experiment: (id: string) => ["experiments", id] as const,
-  /** Under `experiment(id)`, so invalidating the experiment also refetches its items. */
-  items: (id: string) => ["experiments", id, "items"] as const,
+  /** Under `experiment(id)`, so invalidating the experiment also refetches its comparisons. */
+  comparisons: (id: string) => ["experiments", id, "comparisons"] as const,
   catalogItems: (q: CatalogQuery) => ["catalog", "items", q] as const,
   catalogRegions: ["catalog", "regions"] as const,
-  /** Under `experiment(id)`, like items. */
+  /** Under `experiment(id)`, like comparisons; a run's detail is under `runs(id)`. */
   runs: (id: string) => ["experiments", id, "runs"] as const,
+  run: (id: string, runId: string) => ["experiments", id, "runs", runId] as const,
   cebraSchema: ["cebra", "schema"] as const,
 };

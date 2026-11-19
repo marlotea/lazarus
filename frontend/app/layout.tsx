@@ -25,13 +25,11 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     >
       <body className="min-h-full bg-zinc-50 text-sm text-zinc-950">
         <Providers>
+          {/* Pages render their own <main> (PageMain), so a page can add a sidebar or a
+              side panel next to it. */}
           <div className="flex min-h-screen flex-col md:flex-row">
             <AppSidebar />
-            <main className="min-w-0 flex-1">
-              <div className="mx-auto w-full max-w-[1080px] px-4 py-7 md:px-10">
-                {children}
-              </div>
-            </main>
+            {children}
           </div>
         </Providers>
       </body>

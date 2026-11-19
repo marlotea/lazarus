@@ -21,26 +21,24 @@ import { api, errorMessage, queryKeys, type Split } from "@/lib/api";
 /** `Split A 301 · B 302` with the seed in a tooltip, plus a reshuffle button. */
 export function SplitBadge({
   experimentId,
-  eid,
+  comparisonId,
   split,
 }: {
   experimentId: string;
-  eid: string;
-  split: Split | null;
+  comparisonId: string;
+  split: Split;
 }) {
   const [open, setOpen] = useState(false);
   const queryClient = useQueryClient();
   const reshuffle = useMutation({
-    mutationFn: () => api.experiments.reshuffle(experimentId, eid),
+    mutationFn: () => api.experiments.reshuffle(experimentId, comparisonId, split.eid),
     onSuccess: async (s) => {
-      await queryClient.invalidateQueries({ queryKey: queryKeys.items(experimentId) });
+      await queryClient.invalidateQueries({ queryKey: queryKeys.comparisons(experimentId) });
       setOpen(false);
       toast.success(`New split: A ${s.n_a} · B ${s.n_b}`);
     },
     onError: (err) => toast.error(errorMessage(err, "Could not make a new split")),
   });
-
-  if (!split) return <span className="text-xs text-zinc-500">No split</span>;
 
   return (
     <span className="inline-flex items-center gap-0.5" data-testid="split">

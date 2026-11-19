@@ -144,6 +144,7 @@ describe("preprocessSummary", () => {
 describe("fieldFromLoc / errorDetails", () => {
   it("maps FastAPI error locations onto form fields", () => {
     expect(fieldFromLoc(["body", "name"])).toBe("name");
+    expect(fieldFromLoc(["body", "comparison_ids", 0])).toBe("comparison_ids");
     expect(fieldFromLoc(["body", "params", "output_dimension"])).toBe("params.output_dimension");
     expect(fieldFromLoc(["body", "params", "continuous_labels", 0])).toBe(
       "params.continuous_labels",

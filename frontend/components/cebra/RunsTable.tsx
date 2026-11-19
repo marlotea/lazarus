@@ -10,14 +10,19 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { RunStatusBadge } from "@/components/cebra/RunStatusBadge";
+import { useActivePanel } from "@/components/panel";
 import type { CebraSchema, Run } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
+import { setPanel } from "@/lib/panel";
+import { runDataSummary } from "@/lib/runs";
 import { formatParam, modeLabel, schemaColumns, type JsonSchema } from "@/lib/schema-form";
 import { cn } from "@/lib/utils";
 
 // Run name and Status stay put on horizontal scroll. The name column has a fixed width so
-// the status column knows its left offset; the inset shadow marks the sticky edge.
-const STICKY = "sticky z-10 bg-white";
+// the status column knows its left offset; the inset shadow marks the sticky edge. Sticky
+// cells are opaque, so they repeat the row's hover and selected colours.
+const ROW_BG = "hover:bg-zinc-50 data-[state=selected]:bg-blue-50";
+const STICKY = "sticky z-10 bg-white group-hover:bg-zinc-50 group-data-[state=selected]:bg-blue-50";
 const NAME_COL = cn(STICKY, "left-0 w-[160px] min-w-[160px] max-w-[160px] pl-5");
 const STATUS_COL = cn(STICKY, "left-[160px] shadow-[inset_-1px_0_0_var(--color-zinc-200)] pr-4");
 
@@ -36,8 +41,10 @@ function Cell({ value, present }: { value: unknown; present: boolean }) {
 }
 
 /** One column per parameter across every mode's schema; a parameter the run's mode does not
- *  use shows "—". */
+ *  use shows "—". A row opens the run's details in the side panel. */
 export function RunsTable({ runs, schema }: { runs: Run[]; schema: CebraSchema }) {
+  const panel = useActivePanel();
+  const openId = panel?.kind === "run" ? panel.id : null;
   const { paramCols, preCols } = useMemo(
     () => ({
       paramCols: schemaColumns([
@@ -57,6 +64,7 @@ export function RunsTable({ runs, schema }: { runs: Run[]; schema: CebraSchema }
           <TableHead className={NAME_COL}>Run name</TableHead>
           <TableHead className={STATUS_COL}>Status</TableHead>
           <TableHead className="pl-4">Mode</TableHead>
+          <TableHead>Data</TableHead>
           {paramCols.map((c) => (
             <TableHead key={`p.${c.key}`} data-param={c.key}>
               {c.title}
@@ -72,14 +80,32 @@ export function RunsTable({ runs, schema }: { runs: Run[]; schema: CebraSchema }
       </TableHeader>
       <TableBody>
         {runs.map((run) => (
-          <TableRow key={run.id} data-run={run.name} className="group hover:bg-transparent">
-            <TableCell className={cn(NAME_COL, "truncate font-medium")} title={run.name}>
-              {run.name}
+          <TableRow
+            key={run.id}
+            data-run={run.name}
+            data-state={run.id === openId ? "selected" : undefined}
+            onClick={() => setPanel({ kind: "run", id: run.id })}
+            className={cn("group cursor-pointer", ROW_BG)}
+          >
+            <TableCell className={NAME_COL}>
+              {/* The keyboard way in; the whole row takes clicks. */}
+              <button
+                type="button"
+                className="block w-full truncate rounded-sm text-left font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+                title={run.name}
+                aria-label={`Show details of ${run.name}`}
+                aria-current={run.id === openId || undefined}
+              >
+                {run.name}
+              </button>
             </TableCell>
             <TableCell className={STATUS_COL}>
               <RunStatusBadge run={run} />
             </TableCell>
             <TableCell className="pl-4">{modeLabel(run.mode)}</TableCell>
+            <TableCell className="whitespace-nowrap" data-testid="run-data">
+              {runDataSummary(run.inputs)}
+            </TableCell>
             {paramCols.map((c) => (
               <Cell key={c.key} value={run.params[c.key]} present={c.key in run.params} />
             ))}

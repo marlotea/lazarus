@@ -6,7 +6,7 @@ import { Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { CebraSection } from "@/components/cebra/CebraSection";
-import { DataSection } from "@/components/data/data-section";
+import { ComparisonsSection } from "@/components/comparisons/comparisons-section";
 import { ErrorState } from "@/components/error-state";
 import { ExperimentDialog } from "@/components/experiments/experiment-dialog";
 import { ApiError, api, queryKeys } from "@/lib/api";
@@ -105,7 +105,7 @@ export function ExperimentView({ id }: { id: string }) {
         </p>
       </header>
 
-      <DataSection experimentId={exp.id} />
+      <ComparisonsSection experimentId={exp.id} />
 
       <CebraSection experiment={exp} />
     </div>

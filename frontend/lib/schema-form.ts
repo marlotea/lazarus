@@ -202,7 +202,7 @@ export function preprocessSummary(v: Record<string, unknown>): string {
 export function fieldFromLoc(loc: unknown): string | null {
   if (!Array.isArray(loc) || loc[0] !== "body") return null;
   const [, section, field] = loc;
-  if (section === "name" || section === "mode") return section;
+  if (section === "name" || section === "mode" || section === "comparison_ids") return section;
   if ((section === "params" || section === "preprocess") && typeof field === "string") {
     return `${section}.${field}`;
   }

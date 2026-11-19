@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -11,6 +10,7 @@ import { SectionHeading } from "@/components/section-heading";
 import { RunsTable } from "@/components/cebra/RunsTable";
 import { useHealth } from "@/components/worker-status";
 import { api, queryKeys, type Experiment, type Run } from "@/lib/api";
+import { setPanel } from "@/lib/panel";
 import { isWorkerOnline } from "@/lib/worker";
 
 const CARD = "rounded-lg border border-zinc-200 bg-white";
@@ -27,12 +27,8 @@ function NewRunButton({ experiment }: { experiment: Experiment }) {
       New run
     </>
   );
-  if (experiment.item_count > 0) {
-    return (
-      <Button asChild>
-        <Link href={`/experiments/${experiment.id}/runs/new`}>{label}</Link>
-      </Button>
-    );
+  if (experiment.comparison_count > 0) {
+    return <Button onClick={() => setPanel({ kind: "new-run" })}>{label}</Button>;
   }
   // A disabled button gets no pointer events, so the tooltip hangs on a focusable wrapper.
   return (
@@ -42,7 +38,7 @@ function NewRunButton({ experiment }: { experiment: Experiment }) {
           <Button disabled>{label}</Button>
         </span>
       </TooltipTrigger>
-      <TooltipContent>Select data first</TooltipContent>
+      <TooltipContent>Add a comparison first</TooltipContent>
     </Tooltip>
   );
 }

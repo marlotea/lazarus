@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { experimentMeta, formatDate, itemsAndRuns, plural } from "@/lib/format";
+import {
+  comparisonsAndRuns,
+  experimentMeta,
+  formatDate,
+  formatDuration,
+  plural,
+} from "@/lib/format";
 
 describe("formatDate", () => {
   it("formats like Nov 4, 2026", () => {
@@ -17,13 +23,17 @@ describe("counts", () => {
   });
 
   it("builds the list and header lines", () => {
-    const e = {
-      created_at: "2026-11-04T12:00:00Z",
-      item_count: 6,
-      session_count: 3,
-      run_count: 1,
-    };
-    expect(itemsAndRuns(e)).toBe("6 items · 1 run");
-    expect(experimentMeta(e)).toBe("Created Nov 4, 2026 · 6 items in 3 sessions · 1 run");
+    const e = { created_at: "2026-11-04T12:00:00Z", comparison_count: 2, run_count: 1 };
+    expect(comparisonsAndRuns(e)).toBe("2 comparisons · 1 run");
+    expect(experimentMeta(e)).toBe("Created Nov 4, 2026 · 2 comparisons · 1 run");
+  });
+});
+
+describe("formatDuration", () => {
+  it("uses the two largest units", () => {
+    expect(formatDuration(0)).toBe("0 s");
+    expect(formatDuration(44_600)).toBe("45 s");
+    expect(formatDuration(185_000)).toBe("3 min 05 s");
+    expect(formatDuration(7_830_000)).toBe("2 h 10 min");
   });
 });

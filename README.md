@@ -85,22 +85,25 @@ With the fake catalog synced and the three processes running:
 
 1. **Create an experiment.** On **Experiments**, click **New experiment**, give it a title
    (for example "CA1 smoke test") and click **Create experiment**. You land on its page.
-2. **Select data.** In **1 Data**, click **Select data**. In the panel, filter by Region
-   (pick `CA1`), tick two sessions (or a whole subject with its group checkbox) and click
-   **Save**. Each session now shows its split, e.g. "Split A 301 · B 302"; the ↻ button next
-   to it makes a new random split.
-3. **Queue a run.** In **2 CEBRA training**, click **New run**. Keep mode **Time** and the
-   suggested name `time-01`. For a quick check set **Max iterations** to `100` (the default,
-   5000, takes several minutes per model on a CPU). Click **Queue run**: a "Run queued" toast
-   shows and the run appears in the table as **Queued**.
+2. **Add a comparison.** In **1 Comparisons**, click **New comparison**. A panel opens on the
+   right with the name `Comparison 1` and the kind **Random split**. Group by **Region**, open
+   `CA1`, tick two sessions (or a whole group with its checkbox) and click **Save**. The card
+   shows each session with its split, e.g. "Split A 301 · B 302"; the ↻ button next to it makes
+   a new random split. For **Two sets**, pick group A and group B items on their own tabs.
+3. **Queue a run.** In **2 CEBRA training**, click **New run**. Under **Data**, keep the
+   comparisons to train ticked (all are by default). Keep mode **Time** and the suggested name
+   `time-01`. For a quick check set **Max iterations** to `100` (the default, 5000, takes
+   several minutes per model on a CPU). Click **Queue run**: a "Run queued" toast shows, the run
+   appears in the table as **Queued**, and the panel switches to its details.
 4. **Let the worker train it.** If `make worker` is not running, a yellow bar says so ("The
    worker is not running, so queued runs will wait..."); start it. The badge turns
    **Running 0/4**, counts up as each model finishes (2 items × groups A and B = 4 models),
-   and ends **Succeeded** (about 15 s for this example on a laptop CPU). The table polls every
-   3 s while a run is queued or running.
+   and ends **Succeeded** (about 15 s for this example on a laptop CPU). The table and the
+   details poll every 3 s while a run is queued or running.
 
-If something fails, the badge says **Failed**; click it to read the error the worker
-recorded. Outputs land in `DATA_DIR/runs/<run_id>/` (see below).
+Click a run in the table to see its details: timing, each model's data with its units, samples
+and final loss, the parameters, and the error when it **Failed**. Outputs land in
+`DATA_DIR/runs/<run_id>/` (see below).
 
 ### What the worker does
 
@@ -203,7 +206,7 @@ IBL_FAKE=0 make worker
   from `DATA_DIR/runs/<run_id>/` (each `run_outputs` row has the embedding and model paths).
 - One worker at a time. The worker-online dot uses a 15 s heartbeat, so a worker killed with
   `kill -9` still shows online for up to 15 s.
-- The selection panel shows at most 2000 catalog rows per filter (the API's default limit);
+- The comparison editor's catalog shows at most 2000 rows per filter (the API's default limit);
   narrow the filters on a big real catalog.
 - Backend tests that exercise the worker skip themselves while the database has queued or
   running runs, and must not run next to `make worker` (it would claim their runs).
@@ -218,7 +221,7 @@ IBL_FAKE=0 make worker
   'cpsc-448' missing; run `make db-reset`"** or **"Database error. If the tables are
   missing..."**: the tables or the seed are missing; run `make db-reset`, then
   `make sync-catalog`.
-- **Empty Region filter / no catalog items in Select data**: the catalog is empty (for
+- **Empty Region filter / no catalog items in New comparison**: the catalog is empty (for
   example right after `make db-reset`); run `make sync-catalog`.
 - **Queued runs never start / "Worker offline"**: start `make worker`, in the same `IBL_FAKE`
   mode as the experiment's data.

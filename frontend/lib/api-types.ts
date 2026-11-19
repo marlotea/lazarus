@@ -13,7 +13,7 @@ export interface paths {
         };
         /**
          * List Experiments
-         * @description All experiments, newest first, with item and run counts.
+         * @description All experiments, newest first, with comparison and run counts.
          */
         get: operations["list_experiments_api_experiments_get"];
         put?: never;
@@ -46,7 +46,7 @@ export interface paths {
         patch: operations["update_experiment_api_experiments__experiment_id__patch"];
         trace?: never;
     };
-    "/api/experiments/{experiment_id}/items": {
+    "/api/experiments/{experiment_id}/comparisons": {
         parameters: {
             query?: never;
             header?: never;
@@ -54,26 +54,50 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List Items
-         * @description Selected items joined with catalog info and the current split of their session,
-         *     ordered by subject, session date, session and region.
+         * List Comparisons
+         * @description The experiment's comparisons, oldest first. Members are ordered by subject, session
+         *     date, session and region.
          */
-        get: operations["list_items_api_experiments__experiment_id__items_get"];
+        get: operations["list_comparisons_api_experiments__experiment_id__comparisons_get"];
+        put?: never;
         /**
-         * Replace Items
-         * @description Replace the whole selection. Every session in the new selection that has no current
-         *     split gets one (its trials table is loaded to find the valid trials). A session that is
-         *     removed and added back keeps its earlier split.
+         * Create Comparison
+         * @description New comparison. 409 if the name is used in the experiment, 422 for items not in the
+         *     catalog. A random split makes a split for each of its sessions.
          */
-        put: operations["replace_items_api_experiments__experiment_id__items_put"];
-        post?: never;
+        post: operations["create_comparison_api_experiments__experiment_id__comparisons_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/experiments/{experiment_id}/splits/{eid}/reshuffle": {
+    "/api/experiments/{experiment_id}/comparisons/{comparison_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Replace Comparison
+         * @description Replace name, kind and members. A session kept in a random split keeps its split.
+         */
+        put: operations["replace_comparison_api_experiments__experiment_id__comparisons__comparison_id__put"];
+        post?: never;
+        /**
+         * Delete Comparison
+         * @description Delete a comparison and its splits. Finished runs keep their snapshot; a queued or
+         *     running run still needs the splits, so it blocks the delete (409).
+         */
+        delete: operations["delete_comparison_api_experiments__experiment_id__comparisons__comparison_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/experiments/{experiment_id}/comparisons/{comparison_id}/splits/{eid}/reshuffle": {
         parameters: {
             query?: never;
             header?: never;
@@ -84,10 +108,10 @@ export interface paths {
         put?: never;
         /**
          * Reshuffle Split
-         * @description Make a new split with a new seed for one session. The old split row stays, with
-         *     `superseded_at` set, so runs that used it keep pointing at it.
+         * @description New split with a new seed for one session of a random split; the session's members
+         *     move to it. The old split row stays, so runs that used it keep pointing at it.
          */
-        post: operations["reshuffle_split_api_experiments__experiment_id__splits__eid__reshuffle_post"];
+        post: operations["reshuffle_split_api_experiments__experiment_id__comparisons__comparison_id__splits__eid__reshuffle_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -170,14 +194,35 @@ export interface paths {
         put?: never;
         /**
          * Create Run
-         * @description Queue a CEBRA run on the experiment's current items.
+         * @description Queue a CEBRA run on the chosen comparisons of the experiment.
          *
          *     Validates `params` against the mode's model and `preprocess` (422), rejects a name
-         *     already used in the experiment (409) and an empty selection (422), snapshots each item
-         *     with its session's current split into `inputs`, and inserts the run as `queued` with
-         *     `progress.total = items x 2`.
+         *     already used in the experiment (409) and comparisons of another experiment or without
+         *     data (422), snapshots one entry per model (each member of each comparison, with its
+         *     split) into `inputs`, and inserts the run as `queued` with `progress.total` = models.
          */
         post: operations["create_run_api_experiments__experiment_id__runs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/experiments/{experiment_id}/runs/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Run
+         * @description One run with catalog info and split seeds for its snapshot entries, and the models
+         *     trained so far.
+         */
+        get: operations["get_run_api_experiments__experiment_id__runs__run_id__get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -266,6 +311,36 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** Comparison */
+        Comparison: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "split" | "paired";
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            groups: components["schemas"]["ComparisonGroups"];
+            /** Splits */
+            splits: components["schemas"]["Split"][];
+        };
+        /** ComparisonGroups */
+        ComparisonGroups: {
+            /** A */
+            A: components["schemas"]["Member"][];
+            /** B */
+            B: components["schemas"]["Member"][];
+        };
         /** Experiment */
         Experiment: {
             /**
@@ -287,10 +362,8 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
-            /** Item Count */
-            item_count: number;
-            /** Session Count */
-            session_count: number;
+            /** Comparison Count */
+            comparison_count: number;
             /** Run Count */
             run_count: number;
         };
@@ -303,31 +376,6 @@ export interface components {
              * @default
              */
             description: string;
-        };
-        /**
-         * ExperimentItem
-         * @description One selected item (session x region) with catalog info and its session's split.
-         */
-        ExperimentItem: {
-            /**
-             * Eid
-             * Format: uuid
-             */
-            eid: string;
-            /** Region */
-            region: string;
-            /** Subject */
-            subject: string;
-            /** Lab */
-            lab: string;
-            /**
-             * Session Date
-             * Format: date
-             */
-            session_date: string;
-            /** N Good Units */
-            n_good_units: number;
-            split: components["schemas"]["Split"] | null;
         };
         /**
          * ExperimentUpdate
@@ -353,7 +401,10 @@ export interface components {
             /** Worker Last Seen */
             worker_last_seen: string | null;
         };
-        /** ItemRef */
+        /**
+         * ItemRef
+         * @description One catalog item: a Beryl region in one IBL session.
+         */
         ItemRef: {
             /**
              * Eid
@@ -364,12 +415,48 @@ export interface components {
             region: string;
         };
         /**
-         * ItemsReplace
-         * @description The whole new selection. Duplicates are ignored.
+         * Member
+         * @description One item of a group with its catalog info. `split_id` is set for split comparisons.
          */
-        ItemsReplace: {
-            /** Items */
-            items: components["schemas"]["ItemRef"][];
+        Member: {
+            /**
+             * Eid
+             * Format: uuid
+             */
+            eid: string;
+            /** Region */
+            region: string;
+            /** Subject */
+            subject: string;
+            /** Lab */
+            lab: string;
+            /**
+             * Session Date
+             * Format: date
+             */
+            session_date: string;
+            /** N Good Units */
+            n_good_units: number;
+            /** Split Id */
+            split_id: string | null;
+        };
+        /**
+         * PairedComparisonWrite
+         * @description Two sets: group A and group B items are picked separately; each model trains on all
+         *     valid trials of its session.
+         */
+        PairedComparisonWrite: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "paired";
+            /** Name */
+            name: string;
+            /** Group A */
+            group_a: components["schemas"]["ItemRef"][];
+            /** Group B */
+            group_b: components["schemas"]["ItemRef"][];
         };
         /** Run */
         Run: {
@@ -427,9 +514,10 @@ export interface components {
         };
         /**
          * RunCreate
-         * @description Queue a run. `params` and `preprocess` are validated against the mode's model from
-         *     `GET /api/cebra/schema`; omitted fields take their defaults. Validation errors use
-         *     `loc = ["body", "params" | "preprocess", <field>]`, so each maps onto one form field.
+         * @description Queue a run on the chosen comparisons. `params` and `preprocess` are validated against
+         *     the mode's model from `GET /api/cebra/schema`; omitted fields take their defaults.
+         *     Validation errors use `loc = ["body", "params" | "preprocess", <field>]`, so each maps
+         *     onto one form field.
          */
         RunCreate: {
             /** Name */
@@ -439,6 +527,8 @@ export interface components {
              * @enum {string}
              */
             mode: "time" | "behaviour" | "hybrid";
+            /** Comparison Ids */
+            comparison_ids: string[];
             /** Params */
             params?: {
                 [key: string]: unknown;
@@ -448,11 +538,81 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** RunDetail */
+        RunDetail: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Experiment Id
+             * Format: uuid
+             */
+            experiment_id: string;
+            /**
+             * Stage
+             * @constant
+             */
+            stage: "cebra";
+            /** Name */
+            name: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "time" | "behaviour" | "hybrid";
+            /** Params */
+            params: {
+                [key: string]: unknown;
+            };
+            /** Preprocess */
+            preprocess: {
+                [key: string]: unknown;
+            };
+            /** Inputs */
+            inputs: components["schemas"]["RunDetailInput"][];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "succeeded" | "failed";
+            progress: components["schemas"]["RunProgress"];
+            /** Error */
+            error: string | null;
+            /** Output Dir */
+            output_dir: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Started At */
+            started_at: string | null;
+            /** Finished At */
+            finished_at: string | null;
+            /** Outputs */
+            outputs: components["schemas"]["RunOutput"][];
+        };
         /**
-         * RunInput
-         * @description One item of the run's input snapshot, with the split its session had at queue time.
+         * RunDetailInput
+         * @description A snapshot entry with its catalog info (null if the item left the catalog) and the
+         *     seed of its split (null without a split, or if the split was deleted with its
+         *     comparison).
          */
-        RunInput: {
+        RunDetailInput: {
+            /**
+             * Comparison Id
+             * Format: uuid
+             */
+            comparison_id: string;
+            /** Comparison Name */
+            comparison_name: string;
+            /**
+             * Split Group
+             * @enum {string}
+             */
+            split_group: "A" | "B";
             /**
              * Eid
              * Format: uuid
@@ -460,11 +620,75 @@ export interface components {
             eid: string;
             /** Region */
             region: string;
+            /** Split Id */
+            split_id: string | null;
+            /** Subject */
+            subject: string | null;
+            /** Lab */
+            lab: string | null;
+            /** Session Date */
+            session_date: string | null;
+            /** N Good Units */
+            n_good_units: number | null;
+            /** Split Seed */
+            split_seed: number | null;
+        };
+        /**
+         * RunInput
+         * @description One model of the run's input snapshot. `split_id` is the split the session had at queue
+         *     time (null: the model trains on all valid trials of the session).
+         */
+        RunInput: {
             /**
-             * Split Id
+             * Comparison Id
              * Format: uuid
              */
-            split_id: string;
+            comparison_id: string;
+            /** Comparison Name */
+            comparison_name: string;
+            /**
+             * Split Group
+             * @enum {string}
+             */
+            split_group: "A" | "B";
+            /**
+             * Eid
+             * Format: uuid
+             */
+            eid: string;
+            /** Region */
+            region: string;
+            /** Split Id */
+            split_id: string | null;
+        };
+        /**
+         * RunOutput
+         * @description One trained model.
+         */
+        RunOutput: {
+            /**
+             * Comparison Id
+             * Format: uuid
+             */
+            comparison_id: string;
+            /**
+             * Split Group
+             * @enum {string}
+             */
+            split_group: "A" | "B";
+            /**
+             * Eid
+             * Format: uuid
+             */
+            eid: string;
+            /** Region */
+            region: string;
+            /** N Units */
+            n_units: number | null;
+            /** N Samples */
+            n_samples: number | null;
+            /** Final Loss */
+            final_loss: number | null;
         };
         /** RunProgress */
         RunProgress: {
@@ -475,7 +699,7 @@ export interface components {
         };
         /**
          * Split
-         * @description The current split of one session's valid trials into groups A and B.
+         * @description A seeded random split of one session's valid trials into groups A and B.
          */
         Split: {
             /**
@@ -483,12 +707,33 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /**
+             * Eid
+             * Format: uuid
+             */
+            eid: string;
             /** Seed */
             seed: number;
             /** N A */
             n_a: number;
             /** N B */
             n_b: number;
+        };
+        /**
+         * SplitComparisonWrite
+         * @description Random split: every item is in both groups; each session's valid trials are split at
+         *     random 50/50, group A trains on half A and group B on half B.
+         */
+        SplitComparisonWrite: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "split";
+            /** Name */
+            name: string;
+            /** Items */
+            items: components["schemas"]["ItemRef"][];
         };
         /** ValidationError */
         ValidationError: {
@@ -631,7 +876,7 @@ export interface operations {
             };
         };
     };
-    list_items_api_experiments__experiment_id__items_get: {
+    list_comparisons_api_experiments__experiment_id__comparisons_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -648,7 +893,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ExperimentItem"][];
+                    "application/json": components["schemas"]["Comparison"][];
                 };
             };
             /** @description Validation Error */
@@ -662,7 +907,7 @@ export interface operations {
             };
         };
     };
-    replace_items_api_experiments__experiment_id__items_put: {
+    create_comparison_api_experiments__experiment_id__comparisons_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -673,18 +918,25 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ItemsReplace"];
+                "application/json": components["schemas"]["SplitComparisonWrite"] | components["schemas"]["PairedComparisonWrite"];
             };
         };
         responses: {
             /** @description Successful Response */
-            200: {
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ExperimentItem"][];
+                    "application/json": components["schemas"]["Comparison"];
                 };
+            };
+            /** @description Name already used in this experiment */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -697,12 +949,93 @@ export interface operations {
             };
         };
     };
-    reshuffle_split_api_experiments__experiment_id__splits__eid__reshuffle_post: {
+    replace_comparison_api_experiments__experiment_id__comparisons__comparison_id__put: {
         parameters: {
             query?: never;
             header?: never;
             path: {
                 experiment_id: string;
+                comparison_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SplitComparisonWrite"] | components["schemas"]["PairedComparisonWrite"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Comparison"];
+                };
+            };
+            /** @description Name already used in this experiment */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_comparison_api_experiments__experiment_id__comparisons__comparison_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                experiment_id: string;
+                comparison_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A queued or running run uses it */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reshuffle_split_api_experiments__experiment_id__comparisons__comparison_id__splits__eid__reshuffle_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                experiment_id: string;
+                comparison_id: string;
                 eid: string;
             };
             cookie?: never;
@@ -870,6 +1203,38 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_run_api_experiments__experiment_id__runs__run_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                experiment_id: string;
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunDetail"];
+                };
             };
             /** @description Validation Error */
             422: {

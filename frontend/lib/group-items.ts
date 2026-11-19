@@ -1,5 +1,5 @@
-// Pure grouping of session x region items into a tree, shared by the data section and the
-// selection editor. Subject: subject -> session -> items. Session: session -> items.
+// Pure grouping of session x region items into a tree, shared by the comparison cards and the
+// catalog browser. Subject: subject -> session -> items. Session: session -> items.
 // Region: region -> items (one item per session that has the region).
 
 import { plural } from "@/lib/format";
@@ -131,9 +131,4 @@ export function groupCountLabel(n: Pick<GroupNode<GroupableItem>, "kind" | "sess
   if (n.kind === "subject") return `${sessions}, ${regions}`;
   if (n.kind === "session") return regions;
   return sessions;
-}
-
-/** Selection summary: `8 items in 4 sessions`. */
-export function selectionSummary(items: readonly Pick<GroupableItem, "eid">[]): string {
-  return `${plural(items.length, "item")} in ${plural(new Set(items.map((i) => i.eid)).size, "session")}`;
 }

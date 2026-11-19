@@ -8,7 +8,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/error-state";
 import { ExperimentDialog } from "@/components/experiments/experiment-dialog";
 import { api, queryKeys } from "@/lib/api";
-import { formatDate, itemsAndRuns } from "@/lib/format";
+import { comparisonsAndRuns, formatDate } from "@/lib/format";
 
 const CARD = "overflow-hidden rounded-lg border border-zinc-200 bg-white";
 
@@ -89,7 +89,7 @@ export function ExperimentsList() {
                   <p>
                     <time dateTime={e.created_at}>{formatDate(e.created_at)}</time>
                   </p>
-                  <p className="mt-0.5">{itemsAndRuns(e)}</p>
+                  <p className="mt-0.5">{comparisonsAndRuns(e)}</p>
                 </div>
               </Link>
             </li>
