@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.deps import get_workspace_id
-from app.models import Comparison, Experiment, Run
+from app.models import Dataset, Experiment, Pool, Run, RunModel
 from app.schemas.experiments import Experiment as ExperimentOut
 from app.schemas.experiments import ExperimentCreate, ExperimentUpdate
 
@@ -20,37 +20,38 @@ WorkspaceDep = Annotated[uuid.UUID, Depends(get_workspace_id)]
 
 
 def _with_counts(workspace_id: uuid.UUID) -> Select:
-    comparisons = (
-        select(Comparison.experiment_id, func.count().label("comparison_count"))
-        .group_by(Comparison.experiment_id)
+    datasets = (
+        select(Dataset.experiment_id, func.count().label("n"))
+        .group_by(Dataset.experiment_id)
         .subquery()
     )
-    runs = (
-        select(Run.experiment_id, func.count().label("run_count"))
+    models = (
+        select(Run.experiment_id, func.count(func.distinct(RunModel.model_id)).label("n"))
+        .join(RunModel, RunModel.run_id == Run.id)
         .group_by(Run.experiment_id)
         .subquery()
     )
     return (
         select(
             Experiment,
-            func.coalesce(comparisons.c.comparison_count, 0),
-            func.coalesce(runs.c.run_count, 0),
+            func.coalesce(datasets.c.n, 0),
+            func.coalesce(models.c.n, 0),
         )
-        .outerjoin(comparisons, comparisons.c.experiment_id == Experiment.id)
-        .outerjoin(runs, runs.c.experiment_id == Experiment.id)
+        .outerjoin(datasets, datasets.c.experiment_id == Experiment.id)
+        .outerjoin(models, models.c.experiment_id == Experiment.id)
         .where(Experiment.workspace_id == workspace_id)
     )
 
 
-def _out(exp: Experiment, comparison_count: int, run_count: int) -> ExperimentOut:
+def _out(exp: Experiment, dataset_count: int, model_count: int) -> ExperimentOut:
     return ExperimentOut(
         id=exp.id,
         title=exp.title,
         description=exp.description,
         created_at=exp.created_at,
         updated_at=exp.updated_at,
-        comparison_count=comparison_count,
-        run_count=run_count,
+        dataset_count=dataset_count,
+        model_count=model_count,
     )
 
 
@@ -63,7 +64,7 @@ def _get_one(db: Session, workspace_id: uuid.UUID, experiment_id: uuid.UUID) -> 
 
 @router.get("", response_model=list[ExperimentOut])
 def list_experiments(db: DbDep, workspace_id: WorkspaceDep) -> list[ExperimentOut]:
-    """All experiments, newest first, with comparison and run counts."""
+    """All experiments, newest first, with dataset and model counts."""
     stmt = _with_counts(workspace_id).order_by(Experiment.created_at.desc(), Experiment.id)
     return [_out(*row) for row in db.execute(stmt)]
 
@@ -72,8 +73,11 @@ def list_experiments(db: DbDep, workspace_id: WorkspaceDep) -> list[ExperimentOu
 def create_experiment(
     body: ExperimentCreate, db: DbDep, workspace_id: WorkspaceDep
 ) -> ExperimentOut:
+    """A new experiment with an empty pool on the default binning."""
     exp = Experiment(workspace_id=workspace_id, title=body.title, description=body.description)
     db.add(exp)
+    db.flush()
+    db.add(Pool(experiment_id=exp.id))
     db.commit()
     return _get_one(db, workspace_id, exp.id)
 
@@ -102,7 +106,7 @@ def _require_experiment(
     db: Session, workspace_id: uuid.UUID, experiment_id: uuid.UUID, *, lock: bool = False
 ) -> Experiment:
     """The experiment row (404 if missing). `lock=True` takes a row lock, which serialises
-    concurrent comparison edits, reshuffles and run snapshots of the same experiment."""
+    concurrent edits of the experiment's pool, datasets, comparisons and runs."""
     stmt = select(Experiment).where(
         Experiment.id == experiment_id, Experiment.workspace_id == workspace_id
     )

@@ -1,88 +1,107 @@
 import uuid
-from datetime import date, datetime
+from datetime import datetime
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, StringConstraints
 
+from app.schemas.binning import Window
 from app.schemas.cebra import Mode
-from app.schemas.comparisons import SplitGroup
+from app.schemas.datasets import SourceInfo
 
 RunName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
-RunStatus = Literal["queued", "running", "succeeded", "failed"]
+Status = Literal["queued", "running", "succeeded", "failed"]
 
 
-class RunCreate(BaseModel):
-    """Queue a run on the chosen comparisons. `params` and `preprocess` are validated against
-    the mode's model from `GET /api/cebra/schema`; omitted fields take their defaults.
-    Validation errors use `loc = ["body", "params" | "preprocess", <field>]`, so each maps
-    onto one form field."""
+class TrainRequest(BaseModel):
+    """One config for several datasets. `params` is validated against the mode's model from
+    `GET /api/cebra/schema`; omitted fields take their defaults. Validation errors use
+    `loc = ["body", "params", <field>]`, so each maps onto one form field."""
 
-    name: RunName
     mode: Mode
-    comparison_ids: list[uuid.UUID] = Field(min_length=1)
+    dataset_ids: list[uuid.UUID] = Field(min_length=1)
     params: dict[str, Any] = Field(default_factory=dict)
-    preprocess: dict[str, Any] = Field(default_factory=dict)
 
 
-class RunInput(BaseModel):
-    """One model of the run's input snapshot. `split_id` is the split the session had at queue
-    time (null: the model trains on all valid trials of the session)."""
+class RunCreate(TrainRequest):
+    name: RunName
 
-    comparison_id: uuid.UUID
-    comparison_name: str
-    split_group: SplitGroup
-    eid: uuid.UUID
-    region: str
-    split_id: uuid.UUID | None
+
+class PlannedModel(BaseModel):
+    dataset_id: uuid.UUID
+    key: str
+    source: SourceInfo
+    model_id: uuid.UUID | None  # set when a model with this key exists
+    reused: bool
+
+
+class RunPlan(BaseModel):
+    """What queueing would do: one entry per model, and how many train vs are reused."""
+
+    models: list[PlannedModel]
+    new: int
+    reused: int
 
 
 class RunProgress(BaseModel):
-    done: int
-    total: int  # one per input (model)
+    done: int  # models succeeded or failed
+    total: int
 
 
 class Run(BaseModel):
+    """A batch of models. Its status follows from theirs."""
+
     id: uuid.UUID
-    experiment_id: uuid.UUID
-    stage: Literal["cebra"]
     name: str
+    created_at: datetime
+    mode: Mode
+    status: Status
+    progress: RunProgress
+    reused: int
+
+
+class ModelUse(BaseModel):
+    """A run of this experiment that asked for the model, for one of its datasets."""
+
+    run_id: uuid.UUID
+    run_name: str
+    dataset_id: uuid.UUID | None  # null once the dataset is deleted
+    dataset_name: str | None
+    reused: bool
+
+
+class ModelSummary(BaseModel):
+    id: uuid.UUID
+    key: str
     mode: Mode
     params: dict[str, Any]
-    preprocess: dict[str, Any]
-    inputs: list[RunInput]
-    status: RunStatus
-    progress: RunProgress
+    status: Status
     error: str | None
-    output_dir: str | None
+    final_loss: float | None
     created_at: datetime
     started_at: datetime | None
     finished_at: datetime | None
+    sources: list[SourceInfo]
+    uses: list[ModelUse]
 
 
-class RunDetailInput(RunInput):
-    """A snapshot entry with its catalog info (null if the item left the catalog) and the
-    seed of its split (null without a split, or if the split was deleted with its
-    comparison)."""
-
-    subject: str | None
-    lab: str | None
-    session_date: date | None
-    n_good_units: int | None
-    split_seed: int | None
-
-
-class RunOutput(BaseModel):
-    """One trained model."""
-
-    comparison_id: uuid.UUID
-    split_group: SplitGroup
+class ModelOutput(BaseModel):
     eid: uuid.UUID
     region: str
     n_units: int | None
     n_samples: int | None
-    final_loss: float | None
+    embedding_path: str | None
+
+
+class ModelDetail(ModelSummary):
+    """A model with its frozen dataset snapshot and what training wrote."""
+
+    merge: str
+    window: Window
+    bin_size_ms: int
+    output_dir: str | None
+    model_path: str | None
+    outputs: list[ModelOutput]
 
 
 class RunDetail(Run):
-    inputs: list[RunDetailInput]
-    outputs: list[RunOutput]
+    models: list[ModelSummary]

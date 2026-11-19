@@ -3,17 +3,17 @@ Outputs go to pytest's tmp_path, not DATA_DIR."""
 
 import threading
 import uuid
-from collections.abc import Iterator
 
 import numpy as np
 import pytest
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import func, select, update
 
 from app import worker
 from app.db import SessionLocal
 from app.ibl.fake import fake_sessions, fake_valid_trials
-from app.models import Experiment, Run, RunOutput
+from app.models import Model, ModelOutput
 from app.settings import get_settings
+from tests.helpers import add_dataset, put_pool, queue
 
 pytestmark = [
     pytest.mark.usefixtures("fake_catalog"),
@@ -24,172 +24,117 @@ S = fake_sessions()[2]  # FAKE02: CA1 37, DG 29, PO 18 units
 FAST = {"model_architecture": "offset5-model", "batch_size": 64, "max_iterations": 100}
 
 
-def refs(*regions):
-    return [{"eid": str(S.eid), "region": r} for r in regions]
-
-
-def add_comparison(client, exp_id, body) -> str:
-    res = client.post(f"/api/experiments/{exp_id}/comparisons", json=body)
-    assert res.status_code == 201, res.text
-    return res.json()["id"]
-
-
 @pytest.fixture
-def exp_id(client) -> Iterator[str]:
-    res = client.post("/api/experiments", json={"title": "Worker test"})
-    assert res.status_code == 201
-    exp = res.json()["id"]
-    add_comparison(client, exp, {"kind": "split", "name": "Split", "items": refs("PO", "DG")})
-    yield exp
+def halves(client, new_experiment):
+    """An experiment with S's PO and DG in the pool (50 ms bins) split by trials."""
+    exp = new_experiment()
+    put_pool(client, exp, [(S, "PO"), (S, "DG")], bin_size_ms=50)
+    a, b = add_dataset(client, exp, "Halves", {"kind": "split", "by": "trials", "seed": 3})
+    return exp, [a["id"], b["id"]]
+
+
+def models_of(client, exp, run_id) -> list[Model]:
+    detail = client.get(f"/api/experiments/{exp}/runs/{run_id}").json()
     with SessionLocal() as db:
-        db.execute(delete(Experiment).where(Experiment.id == uuid.UUID(exp)))
-        db.commit()
+        return [db.get(Model, uuid.UUID(m["id"])) for m in detail["models"]]
 
 
-def queue(
-    client, exp_id, name="time-01", mode="time", params=None, preprocess=None, comparisons=None
-) -> str:
-    if comparisons is None:
-        comparisons = [c["id"] for c in client.get(f"/api/experiments/{exp_id}/comparisons").json()]
-    body = {
-        "name": name,
-        "mode": mode,
-        "comparison_ids": comparisons,
-        "params": params or {},
-        "preprocess": preprocess or {},
-    }
-    res = client.post(f"/api/experiments/{exp_id}/runs", json=body)
-    assert res.status_code == 201, res.text
-    return res.json()["id"]
+def drain(tmp_path) -> int:
+    n = 0
+    while worker.process_next_model(tmp_path) is not None:
+        n += 1
+    return n
 
 
-def get_run(run_id: str) -> Run:
-    with SessionLocal() as db:
-        run = db.get(Run, uuid.UUID(run_id))
-        assert run is not None
-        return run
-
-
-def test_claim_never_hands_one_run_to_two_callers(client, exp_id):
-    run_id = queue(client, exp_id)
-    barrier = threading.Barrier(2)
+def test_claim_never_hands_one_model_to_two_callers(client, halves):
+    exp, datasets = halves
+    run = queue(client, exp, datasets[:1], **FAST)  # PO and DG of group A: two models
+    barrier = threading.Barrier(3)
     claimed: list[dict | None] = []
     lock = threading.Lock()
 
     def claim():
         barrier.wait()
-        row = worker.claim_run()
+        row = worker.claim_model()
         with lock:
             claimed.append(row)
 
-    threads = [threading.Thread(target=claim) for _ in range(2)]
+    threads = [threading.Thread(target=claim) for _ in range(3)]
     for t in threads:
         t.start()
     for t in threads:
         t.join(timeout=30)
     rows = [r for r in claimed if r is not None]
-    assert len(claimed) == 2 and len(rows) == 1
-    assert str(rows[0]["id"]) == run_id and rows[0]["status"] == "running"
-    run = get_run(run_id)
-    assert run.status == "running" and run.started_at is not None
-    assert worker.claim_run() is None  # nothing left to claim
+    assert len(claimed) == 3 and len(rows) == 2
+    assert len({r["id"] for r in rows}) == 2 and {r["status"] for r in rows} == {"running"}
+    assert {m.id for m in models_of(client, exp, run["id"])} == {r["id"] for r in rows}
+    assert worker.claim_model() is None
+    assert client.get(f"/api/experiments/{exp}/runs").json()[0]["status"] == "running"
 
 
-def test_fake_run_succeeds(client, exp_id, tmp_path):
+def test_fake_models_train_and_a_second_queue_reuses_them(client, halves, tmp_path):
+    exp, datasets = halves
     params = FAST | {"output_dimension": 3, "discrete_label": "choice"}
-    run_id = queue(client, exp_id, "beh-01", "behaviour", params, {"bin_size_ms": 50})
-    assert worker.process_next_run(tmp_path) == uuid.UUID(run_id)
+    run = queue(client, exp, datasets, "beh-01", "behaviour", **params)
+    assert drain(tmp_path) == 4
 
-    run = get_run(run_id)
-    assert run.status == "succeeded", run.error
-    assert run.progress == {"done": 4, "total": 4}
-    assert run.finished_at is not None and run.error is None
-    out_dir = tmp_path / "runs" / run_id
-    assert run.output_dir == str(out_dir)
-    log = (out_dir / "run.log").read_text()
-    assert "succeeded" in log and "progress 4/4" in log
-
-    with SessionLocal() as db:
-        outputs = db.scalars(select(RunOutput).where(RunOutput.run_id == run.id)).all()
-    comparison_id = uuid.UUID(run.inputs[0]["comparison_id"])
-    assert sorted((o.comparison_id, o.region, o.split_group) for o in outputs) == [
-        (comparison_id, "DG", "A"),
-        (comparison_id, "DG", "B"),
-        (comparison_id, "PO", "A"),
-        (comparison_id, "PO", "B"),
-    ]
+    runs = client.get(f"/api/experiments/{exp}/runs").json()
+    assert (runs[0]["status"], runs[0]["progress"]) == ("succeeded", {"done": 4, "total": 4})
     n_valid = len(fake_valid_trials(S.eid))
     n_a = round(n_valid * 0.5)
-    for o in outputs:
-        assert o.n_units == S.regions[o.region]
-        assert o.n_samples == 30 * (n_a if o.split_group == "A" else n_valid - n_a)  # 50 ms bins
-        assert o.final_loss is not None and np.isfinite(o.final_loss)
-        emb = np.load(o.embedding_path)
-        assert emb.shape == (o.n_samples, 3)
-        folder = out_dir / f"{comparison_id}_{S.eid}_{o.region}_{o.split_group}"
-        assert o.model_path == str(folder / "model.pt") and (folder / "model.pt").is_file()
+    models = models_of(client, exp, run["id"])
+    for m in models:
+        assert m.status == "succeeded", m.error
+        assert m.final_loss is not None and np.isfinite(m.final_loss)
+        folder = tmp_path / "models" / str(m.id)
+        assert m.output_dir == str(folder) and m.model_path == str(folder / "model.pt")
+        assert "succeeded" in (folder / "train.log").read_text()
+        with SessionLocal() as db:
+            [out] = db.scalars(select(ModelOutput).where(ModelOutput.model_id == m.id)).all()
+        n_trials = len(m.dataset_snapshot["sources"][0]["trial_ids"])
+        assert n_trials in (n_a, n_valid - n_a)
+        assert (out.n_units, out.n_samples) == (S.regions[out.region], 30 * n_trials)  # 50 ms
+        assert np.load(out.embedding_path).shape == (out.n_samples, 3)
         labels = np.load(folder / "labels.npz")
-        assert labels["continuous"].shape == (o.n_samples, 1)
         assert set(np.unique(labels["discrete"])) <= {0, 1}
 
-    # One preprocessed file per model; a second run on the same data reuses them.
     cached = sorted(p.name for p in (tmp_path / "preprocess").iterdir())
     assert len(cached) == 4
-    run2 = queue(client, exp_id, "time-01", "time", FAST, {"bin_size_ms": 50})
-    worker.process_next_run(tmp_path)
-    assert get_run(run2).status == "succeeded"
+    again = queue(client, exp, datasets, "beh-02", "behaviour", **params)
+    assert again["reused"] == 4 and again["status"] == "succeeded"
+    assert drain(tmp_path) == 0
+
+    # Another config trains new models from the same preprocessed files.
+    queue(client, exp, datasets, "time-01", **FAST)
+    assert drain(tmp_path) == 4
     assert sorted(p.name for p in (tmp_path / "preprocess").iterdir()) == cached
 
 
-def test_two_sets_train_on_all_valid_trials_and_share_the_cache(client, exp_id, tmp_path):
-    sets = {"kind": "paired", "name": "Sets", "group_a": refs("PO"), "group_b": refs("DG")}
-    swapped = sets | {"name": "Swapped", "group_a": refs("DG"), "group_b": refs("PO")}
-    first = add_comparison(client, exp_id, sets)
-    second = add_comparison(client, exp_id, swapped)
-    pre = {"bin_size_ms": 50}
+def test_too_few_rows_fails_with_message(client, new_experiment, tmp_path):
+    exp = new_experiment()
+    # 1 s bins over a 1.5 s window: one row per trial, ~340 rows < 4096.
+    put_pool(client, exp, [(S, "PO")], bin_size_ms=1000)
+    [all_] = add_dataset(client, exp, "PO", {"kind": "subset"})
+    run = queue(client, exp, [all_["id"]], **(FAST | {"batch_size": 4096}))
+    assert drain(tmp_path) == 1
+    [m] = models_of(client, exp, run["id"])
+    assert m.status == "failed" and m.finished_at is not None
+    assert "fewer than batch_size 4096" in m.error
+    assert "Traceback" in m.error and len(m.error) <= worker.ERROR_CHARS
+    assert client.get(f"/api/experiments/{exp}/runs").json()[0]["status"] == "failed"
 
-    run_id = queue(client, exp_id, "time-01", "time", FAST, pre, comparisons=[first])
-    worker.process_next_run(tmp_path)
-    run = get_run(run_id)
-    assert run.status == "succeeded", run.error
+
+def test_running_models_fail_on_restart(client, halves):
+    exp, datasets = halves
+    run = queue(client, exp, datasets[:1], **FAST)
+    [first, _] = models_of(client, exp, run["id"])
     with SessionLocal() as db:
-        outputs = db.scalars(select(RunOutput).where(RunOutput.run_id == run.id)).all()
-    n_valid = len(fake_valid_trials(S.eid))
-    assert sorted((o.split_group, o.region, o.n_samples) for o in outputs) == [
-        ("A", "PO", 30 * n_valid),
-        ("B", "DG", 30 * n_valid),
-    ]
-
-    # Another comparison on the same items and trials trains from the same files.
-    cached = sorted(p.name for p in (tmp_path / "preprocess").iterdir())
-    assert len(cached) == 2
-    run2 = queue(client, exp_id, "time-02", "time", FAST, pre, comparisons=[second])
-    worker.process_next_run(tmp_path)
-    assert get_run(run2).status == "succeeded"
-    assert sorted(p.name for p in (tmp_path / "preprocess").iterdir()) == cached
-
-
-def test_too_few_rows_fails_with_message(client, exp_id, tmp_path):
-    # 1 s bins over a 1.5 s window: one row per trial, ~340 rows per group < 4096.
-    run_id = queue(
-        client, exp_id, params=FAST | {"batch_size": 4096}, preprocess={"bin_size_ms": 1000}
-    )
-    worker.process_next_run(tmp_path)
-    run = get_run(run_id)
-    assert run.status == "failed" and run.finished_at is not None
-    assert "fewer than batch_size 4096" in run.error
-    assert "Traceback" in run.error and len(run.error) <= worker.ERROR_CHARS
-    assert run.progress["done"] == 0
-
-
-def test_running_runs_fail_on_restart(client, exp_id):
-    run_id = queue(client, exp_id)
-    with SessionLocal() as db:
-        db.execute(update(Run).where(Run.id == uuid.UUID(run_id)).values(status="running"))
+        db.execute(update(Model).where(Model.id == first.id).values(status="running"))
         db.commit()
-    assert uuid.UUID(run_id) in worker.fail_interrupted_runs()
-    run = get_run(run_id)
-    assert (run.status, run.error) == ("failed", worker.RESTARTED)
+    assert worker.fail_interrupted_models() == [first.id]
+    with SessionLocal() as db:
+        m = db.get(Model, first.id)
+        assert (m.status, m.error) == ("failed", worker.RESTARTED)
 
 
 def test_heartbeat_upserts():

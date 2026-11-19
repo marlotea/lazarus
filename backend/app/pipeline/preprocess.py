@@ -4,8 +4,8 @@ One call per model input (an item, session x region, on a set of its trials) wri
 
     DATA_DIR/preprocess/<hash>.npz
 
-`hash` = SHA-256 of (eid, region, sorted pids, preprocess params, sorted trial ids), so any
-run, in any comparison, that trains on the same data reuses the file. The npz holds, per row
+`hash` = SHA-256 of (eid, region, sorted pids, binning, sorted trial ids), so any model, in
+any experiment, that trains on the same data reuses the file. The npz holds, per row
 (one time bin of one trial; trials stacked in trial order):
 
     X                (n_rows, n_units) float32   spike counts
@@ -39,7 +39,7 @@ from typing import Any
 import numpy as np
 
 from app.ibl.loaders import ProbeUnits, SessionBehaviour, load_item_units, load_session_behaviour
-from app.schemas.preprocess import PreprocessParams
+from app.schemas.binning import Binning
 from app.settings import get_settings
 
 log = logging.getLogger(__name__)
@@ -180,7 +180,7 @@ def build_group(
     probes: Sequence[ProbeUnits],
     behaviour: SessionBehaviour,
     trial_ids: Sequence[int] | np.ndarray,
-    params: PreprocessParams,
+    params: Binning,
     wheel: tuple[np.ndarray, np.ndarray],
 ) -> dict[str, np.ndarray]:
     """The arrays of one group's npz (see the module docstring). Probes are merged by
@@ -191,7 +191,7 @@ def build_group(
     n_units = sum(len(p.cluster_ids) for p in probes)
     if n_units == 0:
         raise ValueError("No good units in this region")
-    pre, post = params.window_pre_s, params.window_post_s
+    pre, post = params.pre_s, params.post_s
     bin_s = params.bin_size_ms / 1000
     events = np.asarray(behaviour.trials[params.align_event], dtype=np.float64)[trial_ids]
 
@@ -232,12 +232,12 @@ def preprocess_hash(
     eid: uuid.UUID | str,
     region: str,
     pids: Iterable[uuid.UUID | str],
-    params: PreprocessParams | Mapping[str, Any],
+    params: Binning | Mapping[str, Any],
     trial_ids: Iterable[int],
 ) -> str:
-    """SHA-256 of (eid, region, sorted pids, preprocess params, sorted trial ids)."""
-    if not isinstance(params, PreprocessParams):
-        params = PreprocessParams.model_validate(params)
+    """SHA-256 of (eid, region, sorted pids, binning, sorted trial ids)."""
+    if not isinstance(params, Binning):
+        params = Binning.model_validate(params)
     key = {
         "eid": str(eid),
         "region": region,
@@ -254,14 +254,14 @@ def preprocess_item(
     region: str,
     pids: Iterable[uuid.UUID | str],
     trial_ids: Iterable[int],
-    params: PreprocessParams | Mapping[str, Any],
+    params: Binning | Mapping[str, Any],
     data_dir: Path | None = None,
 ) -> Path:
     """Write the npz of one item on the given trials (stacked in trial order) and return its
     path, reusing it if it already exists. Data comes from IBL, or from the fake recording
     with IBL_FAKE=1."""
-    if not isinstance(params, PreprocessParams):
-        params = PreprocessParams.model_validate(params)
+    if not isinstance(params, Binning):
+        params = Binning.model_validate(params)
     pids = sorted(str(p) for p in pids)
     trial_ids = sorted(int(t) for t in trial_ids)
     root = (data_dir or get_settings().data_dir) / "preprocess"

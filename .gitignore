@@ -21,6 +21,7 @@ next-env.d.ts
 # Data
 data/
 !frontend/components/data/
+!backend/app/data/
 results/
 
 # OS / tools

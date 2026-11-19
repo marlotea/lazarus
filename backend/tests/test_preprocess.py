@@ -15,7 +15,7 @@ from app.pipeline.preprocess import (
     signed_contrast,
 )
 from app.pipeline.splits import make_split
-from app.schemas.preprocess import PreprocessParams
+from app.schemas.binning import Binning
 from app.settings import get_settings
 
 
@@ -100,7 +100,7 @@ def test_bin_average_and_signed_contrast():
 def test_preprocess_hash_is_stable_and_sensitive():
     base = ("e", "CA1", ["p2", "p1"], {}, [3, 1, 2])
     h = preprocess_hash(*base)
-    same = preprocess_hash("e", "CA1", ["p1", "p2"], PreprocessParams(), [1, 2, 3])
+    same = preprocess_hash("e", "CA1", ["p1", "p2"], Binning(), [1, 2, 3])
     assert h == same  # pid and trial order do not matter
     assert h != preprocess_hash("e", "CA1", ["p1", "p2"], {"bin_size_ms": 50}, [1, 2, 3])
     assert h != preprocess_hash("e", "CA1", ["p1", "p2"], {}, [1, 2])
@@ -112,7 +112,7 @@ def test_preprocess_hash_is_stable_and_sensitive():
 def test_preprocess_fake_item_writes_and_reuses_cache(tmp_path, monkeypatch):
     s = fake_sessions()[0]  # DG is crossed by both probes of this session
     a, _ = make_split(fake_valid_trials(s.eid), seed=5)
-    params = {"bin_size_ms": 50, "window_pre_s": 0.2, "window_post_s": 0.8}
+    params = {"bin_size_ms": 50, "pre_s": 0.2, "post_s": 0.8}
     path = preprocess_item(s.eid, "DG", s.region_pids["DG"], a[::-1], params, tmp_path)
     assert path.parent == tmp_path / "preprocess" and path.suffix == ".npz"
     assert [p.name for p in path.parent.iterdir()] == [path.name]  # no .tmp left behind

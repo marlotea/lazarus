@@ -3,7 +3,7 @@
 `CebraParams` holds the fields every mode shares. Each mode subclasses it and pins the CEBRA
 arguments that define the mode (`conditional`, `hybrid`) as class constants, so they are not
 model fields: they never appear in the JSON Schema the form is built from, are never stored
-in `runs.params`, and a client cannot send them (`extra="forbid"`). `cebra_kwargs()` adds
+in `models.params`, and a client cannot send them (`extra="forbid"`). `cebra_kwargs()` adds
 them back when the worker builds `cebra.CEBRA(...)`.
 
 Field `title`, `description`, defaults and bounds are what the New run form shows. Fields
@@ -175,8 +175,8 @@ class CebraModeSchemas(BaseModel):
 
 
 class CebraSchema(BaseModel):
-    """JSON Schema of each mode's params and of the preprocessing params. Property order is
-    the order the form and the runs table use."""
+    """JSON Schema of each mode's params and of the pool's binning. Property order is the order
+    the forms and the model tables use."""
 
     modes: CebraModeSchemas
-    preprocess: JsonSchema
+    binning: JsonSchema

@@ -33,5 +33,5 @@ class Experiment(BaseModel):
     description: str
     created_at: datetime
     updated_at: datetime
-    comparison_count: int
-    run_count: int
+    dataset_count: int
+    model_count: int

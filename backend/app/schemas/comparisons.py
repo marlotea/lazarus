@@ -1,81 +1,31 @@
 import uuid
-from datetime import date, datetime
-from typing import Annotated, Literal
+from datetime import datetime
+from typing import Annotated
 
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, StringConstraints, model_validator
 
-ComparisonKind = Literal["split", "paired"]
-SplitGroup = Literal["A", "B"]
 ComparisonName = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)
 ]
 
 
-class ItemRef(BaseModel):
-    """One catalog item: a Beryl region in one IBL session."""
-
-    eid: uuid.UUID
-    region: str = Field(min_length=1)
-
-
-Items = Annotated[list[ItemRef], Field(min_length=1, max_length=10000)]
-
-
-class SplitComparisonWrite(BaseModel):
-    """Random split: every item is in both groups; each session's valid trials are split at
-    random 50/50, group A trains on half A and group B on half B."""
-
-    kind: Literal["split"]
+class ComparisonWrite(BaseModel):
     name: ComparisonName
-    items: Items
+    dataset_a_id: uuid.UUID
+    dataset_b_id: uuid.UUID
 
-
-class PairedComparisonWrite(BaseModel):
-    """Two sets: group A and group B items are picked separately; each model trains on all
-    valid trials of its session."""
-
-    kind: Literal["paired"]
-    name: ComparisonName
-    group_a: Items
-    group_b: Items
-
-
-ComparisonWrite = Annotated[
-    SplitComparisonWrite | PairedComparisonWrite, Field(discriminator="kind")
-]
-
-
-class Split(BaseModel):
-    """A seeded random split of one session's valid trials into groups A and B."""
-
-    id: uuid.UUID
-    eid: uuid.UUID
-    seed: int
-    n_a: int
-    n_b: int
-
-
-class Member(BaseModel):
-    """One item of a group with its catalog info. `split_id` is set for split comparisons."""
-
-    eid: uuid.UUID
-    region: str
-    subject: str
-    lab: str
-    session_date: date
-    n_good_units: int
-    split_id: uuid.UUID | None
-
-
-class ComparisonGroups(BaseModel):
-    A: list[Member]
-    B: list[Member]
+    @model_validator(mode="after")
+    def _two_datasets(self) -> "ComparisonWrite":
+        if self.dataset_a_id == self.dataset_b_id:
+            raise ValueError("Dataset A and dataset B must differ")
+        return self
 
 
 class Comparison(BaseModel):
+    """Dataset A vs dataset B."""
+
     id: uuid.UUID
     name: str
-    kind: ComparisonKind
+    dataset_a_id: uuid.UUID
+    dataset_b_id: uuid.UUID
     created_at: datetime
-    groups: ComparisonGroups
-    splits: list[Split]  # the splits the members use, one per session

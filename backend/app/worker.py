@@ -1,14 +1,15 @@
-"""CEBRA worker: polls Postgres for queued runs and trains them, one run at a time.
+"""CEBRA worker: polls Postgres for queued models and trains them, one at a time.
 
     cd backend && uv run python -m app.worker      # or: make worker
 
-On start, runs left `running` by a previous worker are marked failed ("worker restarted
-mid-run"; v0 assumes one worker). A background thread upserts a heartbeat every 3 s (also
-while training, so the UI keeps showing "Worker online"); the main loop claims the oldest
-queued run every 3 s. For each input (one model: a comparison member of group A or B):
-preprocess (cached), train, record a `run_outputs` row and bump `progress.done`. Any
-exception fails the run with the last 2000 characters of the traceback. Ctrl-C / SIGTERM
-fails the current run with "worker stopped". Each run logs to `DATA_DIR/runs/<run_id>/run.log`.
+On start, models left `running` by a previous worker are marked failed ("worker restarted
+mid-run"). A background thread upserts a heartbeat every 3 s (also while training, so the UI
+keeps showing "Worker online"); the main loop claims the oldest queued model every 3 s, with
+SKIP LOCKED so two workers never train the same one. A model trains on its frozen dataset
+snapshot: preprocess (cached), train, record a `model_outputs` row and its final loss. Any
+exception fails the model with the last 2000 characters of the traceback. Ctrl-C / SIGTERM
+fails the current model with "worker stopped". Each model logs to
+`DATA_DIR/models/<model_id>/train.log`; a run's status follows from its models.
 """
 
 from __future__ import annotations
@@ -25,17 +26,15 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import delete, func, select, text, update
+from sqlalchemy import delete, func, text, update
 from sqlalchemy.dialects.postgresql import insert
 
+from app.data.spec import ResolvedDataset
 from app.db import SessionLocal
-from app.models import IblSessionRegion, Run, RunOutput, TrialSplit, WorkerHeartbeat
+from app.models import Model, ModelOutput, WorkerHeartbeat
 from app.pipeline.cebra_train import TrainResult, train_group
 from app.pipeline.preprocess import preprocess_item
-from app.pipeline.splits import load_session_trials
 from app.schemas.cebra import PARAMS_BY_MODE
-from app.schemas.preprocess import PreprocessParams
-from app.schemas.runs import RunInput
 from app.settings import get_settings
 
 log = logging.getLogger("app.worker")
@@ -45,12 +44,12 @@ ERROR_CHARS = 2000
 RESTARTED = "worker restarted mid-run"
 STOPPED = "worker stopped"
 
-# Claim the oldest queued run. SKIP LOCKED means two workers never get the same run.
+# Claim the oldest queued model. SKIP LOCKED means two workers never get the same one.
 CLAIM_SQL = text(
     """
-update runs set status = 'running', started_at = now()
-where id = (select id from runs where status = 'queued'
-            order by created_at limit 1 for update skip locked)
+update models set status = 'running', started_at = now(), finished_at = null, error = null
+where id = (select id from models where status = 'queued'
+            order by created_at, id limit 1 for update skip locked)
 returning *;
 """
 )
@@ -59,14 +58,14 @@ returning *;
 # --- database steps ---------------------------------------------------------------------
 
 
-def fail_interrupted_runs() -> list[uuid.UUID]:
-    """Mark every `running` run failed: its worker died without finishing it."""
+def fail_interrupted_models() -> list[uuid.UUID]:
+    """Mark every `running` model failed: its worker died without finishing it."""
     with SessionLocal() as db:
         ids = db.scalars(
-            update(Run)
-            .where(Run.status == "running")
+            update(Model)
+            .where(Model.status == "running")
             .values(status="failed", error=RESTARTED, finished_at=func.now())
-            .returning(Run.id)
+            .returning(Model.id)
         ).all()
         db.commit()
     return list(ids)
@@ -88,109 +87,82 @@ def remove_heartbeat(worker_id: str) -> None:
         db.commit()
 
 
-def claim_run() -> dict[str, Any] | None:
-    """Atomically move the oldest queued run to `running` and return its row."""
+def claim_model() -> dict[str, Any] | None:
+    """Atomically move the oldest queued model to `running` and return its row."""
     with SessionLocal() as db:
         row = db.execute(CLAIM_SQL).mappings().first()
         db.commit()
     return dict(row) if row is not None else None
 
 
-def _set_run(run_id: uuid.UUID, **values: Any) -> None:
-    with SessionLocal() as db:
-        db.execute(update(Run).where(Run.id == run_id).values(**values))
-        db.commit()
-
-
-def finish_run(run_id: uuid.UUID, status: str, error: str | None = None) -> None:
-    """Final status. Only a run still `running` changes, so this is safe to call twice."""
+def finish_model(model_id: uuid.UUID, status: str, error: str | None = None) -> None:
+    """Final status. Only a model still `running` changes, so this is safe to call twice."""
     with SessionLocal() as db:
         db.execute(
-            update(Run)
-            .where(Run.id == run_id, Run.status == "running")
+            update(Model)
+            .where(Model.id == model_id, Model.status == "running")
             .values(status=status, error=error, finished_at=func.now())
         )
         db.commit()
 
 
-def record_output(
-    run_id: uuid.UUID, item: RunInput, result: TrainResult, done: int, total: int
-) -> None:
-    """Insert the `run_outputs` row and bump `progress.done` in one transaction."""
+def record_output(model_id: uuid.UUID, dataset: ResolvedDataset, result: TrainResult) -> None:
+    """The `model_outputs` row and the model's success, in one transaction."""
+    source = dataset.sources[0]
     with SessionLocal() as db:
         db.add(
-            RunOutput(
-                run_id=run_id,
-                comparison_id=item.comparison_id,
-                eid=item.eid,
-                region=item.region,
-                split_group=item.split_group,
+            ModelOutput(
+                model_id=model_id,
+                eid=source.eid,
+                region=source.region,
                 n_units=result.n_units,
                 n_samples=result.n_samples,
-                final_loss=result.final_loss,
                 embedding_path=str(result.embedding_path),
-                model_path=str(result.model_path),
             )
         )
         db.execute(
-            update(Run).where(Run.id == run_id).values(progress={"done": done, "total": total})
+            update(Model)
+            .where(Model.id == model_id, Model.status == "running")
+            .values(
+                status="succeeded",
+                final_loss=result.final_loss,
+                model_path=str(result.model_path),
+                finished_at=func.now(),
+            )
         )
         db.commit()
 
 
-def _load_input(item: RunInput) -> tuple[list[str], list[int]]:
-    """Probes of the item and the trials its model trains on: its half of the split, or every
-    valid trial of the session when the input has no split."""
-    with SessionLocal() as db:
-        pids = db.scalar(
-            select(IblSessionRegion.pids).where(
-                IblSessionRegion.eid == item.eid, IblSessionRegion.region == item.region
-            )
-        )
-        split = db.get(TrialSplit, item.split_id) if item.split_id else None
-    if pids is None:
-        raise RuntimeError(f"Item {item.eid} {item.region} is not in the catalog")
-    if item.split_id is None:
-        trial_ids = load_session_trials(item.eid).valid_ids.tolist()
-    elif split is None:
-        raise RuntimeError(f"Split {item.split_id} of session {item.eid} not found")
-    else:
-        trial_ids = split.group_a if item.split_group == "A" else split.group_b
-    return [str(p) for p in pids], trial_ids
+# --- one model --------------------------------------------------------------------------
 
 
-# --- one run ----------------------------------------------------------------------------
+def _train(model: Mapping[str, Any], data_dir: Path, out_dir: Path) -> None:
+    dataset = ResolvedDataset.model_validate(model["dataset_snapshot"])
+    [source] = dataset.sources  # one per model until a merge joins sources
+    params = PARAMS_BY_MODE[model["mode"]].model_validate(model["params"])
+    what = f"{source.subject} {source.session_date} {source.region}"
+    log.info(
+        "model %s (%s): %s, %d trials", model["id"], model["mode"], what, len(source.trial_ids)
+    )
+    npz = preprocess_item(
+        source.eid, source.region, source.pids, source.trial_ids, dataset.binning, data_dir
+    )
+    result = train_group(npz, model["mode"], params, out_dir, label=what)
+    record_output(model["id"], dataset, result)
 
 
-def _train_all(run: Mapping[str, Any], data_dir: Path, out_dir: Path) -> None:
-    run_id = run["id"]
-    mode = run["mode"]
-    params = PARAMS_BY_MODE[mode].model_validate(run["params"])
-    preprocess = PreprocessParams.model_validate(run["preprocess"])
-    inputs = [RunInput.model_validate(i) for i in run["inputs"]]
-    total = len(inputs)
-    log.info("run %s (%s, mode %s): %d models", run_id, run["name"], mode, total)
-    for done, item in enumerate(inputs, start=1):
-        what = f"{item.comparison_name} group {item.split_group}: {item.eid} {item.region}"
-        pids, trial_ids = _load_input(item)
-        log.info("model %d/%d: %s, %d trials", done, total, what, len(trial_ids))
-        npz = preprocess_item(item.eid, item.region, pids, trial_ids, preprocess, data_dir)
-        folder = out_dir / f"{item.comparison_id}_{item.eid}_{item.region}_{item.split_group}"
-        result = train_group(npz, mode, params, folder, label=what)
-        record_output(run_id, item, result, done, total)
-        log.info("progress %d/%d", done, total)
-
-
-def execute_run(run: Mapping[str, Any], data_dir: Path | None = None) -> str:
-    """Train every model of a claimed run and set its final status; returns that status.
-    KeyboardInterrupt fails the run with "worker stopped" and is re-raised."""
+def execute_model(model: Mapping[str, Any], data_dir: Path | None = None) -> str:
+    """Train a claimed model and set its final status; returns that status.
+    KeyboardInterrupt fails the model with "worker stopped" and is re-raised."""
     data_dir = data_dir or get_settings().data_dir
-    run_id = run["id"]
-    out_dir = data_dir / "runs" / str(run_id)
+    model_id = model["id"]
+    out_dir = data_dir / "models" / str(model_id)
     out_dir.mkdir(parents=True, exist_ok=True)
-    _set_run(run_id, output_dir=str(out_dir))
+    with SessionLocal() as db:
+        db.execute(update(Model).where(Model.id == model_id).values(output_dir=str(out_dir)))
+        db.commit()
 
-    handler = logging.FileHandler(out_dir / "run.log")
+    handler = logging.FileHandler(out_dir / "train.log")
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
     handler.setLevel(logging.INFO)
     app_logger = logging.getLogger("app")
@@ -199,32 +171,31 @@ def execute_run(run: Mapping[str, Any], data_dir: Path | None = None) -> str:
     root = logging.getLogger()
     root.addHandler(handler)
     try:
-        _train_all(run, data_dir, out_dir)
+        _train(model, data_dir, out_dir)
     except KeyboardInterrupt:
-        log.warning("run %s: %s", run_id, STOPPED)
-        finish_run(run_id, "failed", STOPPED)
+        log.warning("model %s: %s", model_id, STOPPED)
+        finish_model(model_id, "failed", STOPPED)
         raise
     except Exception:
         tb = traceback.format_exc()
-        log.error("run %s failed:\n%s", run_id, tb)
-        finish_run(run_id, "failed", tb[-ERROR_CHARS:])
+        log.error("model %s failed:\n%s", model_id, tb)
+        finish_model(model_id, "failed", tb[-ERROR_CHARS:])
         return "failed"
     else:
-        finish_run(run_id, "succeeded")
-        log.info("run %s succeeded", run_id)
+        log.info("model %s succeeded", model_id)
         return "succeeded"
     finally:
         root.removeHandler(handler)
         handler.close()
 
 
-def process_next_run(data_dir: Path | None = None) -> uuid.UUID | None:
-    """Claim and execute one queued run; None if nothing was queued."""
-    run = claim_run()
-    if run is None:
+def process_next_model(data_dir: Path | None = None) -> uuid.UUID | None:
+    """Claim and train one queued model; None if nothing was queued."""
+    model = claim_model()
+    if model is None:
         return None
-    execute_run(run, data_dir)
-    return run["id"]
+    execute_model(model, data_dir)
+    return model["id"]
 
 
 # --- loop -------------------------------------------------------------------------------
@@ -251,7 +222,7 @@ class HeartbeatThread(threading.Thread):
 def _raise_interrupt(signum: int, frame: object) -> None:
     """Ctrl-C / SIGTERM: stop once. Later signals are ignored so they cannot cut the cleanup
     short (`make worker` stopped with a signal to its process group delivers it twice: once
-    directly and once forwarded by `uv run`), which would leave the run or heartbeat behind."""
+    directly and once forwarded by `uv run`), which would leave the model or heartbeat behind."""
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
     raise KeyboardInterrupt
@@ -271,25 +242,25 @@ def main() -> None:
         settings.ibl_fake,
         settings.data_dir,
     )
-    for run_id in fail_interrupted_runs():
-        log.warning("run %s was left running: marked failed (%s)", run_id, RESTARTED)
+    for model_id in fail_interrupted_models():
+        log.warning("model %s was left running: marked failed (%s)", model_id, RESTARTED)
 
     beat = HeartbeatThread(worker_id)
     beat.start()
     current: uuid.UUID | None = None
     try:
         while True:
-            run = claim_run()
-            if run is None:
+            model = claim_model()
+            if model is None:
                 time.sleep(POLL_S)
                 continue
-            current = run["id"]
-            execute_run(run)
+            current = model["id"]
+            execute_model(model)
             current = None
     except KeyboardInterrupt:
         log.info("worker stopping")
-        if current is not None:  # interrupted between claim and execute_run's handler
-            finish_run(current, "failed", STOPPED)
+        if current is not None:  # interrupted between claim and execute_model's handler
+            finish_model(current, "failed", STOPPED)
     finally:
         beat.stopped.set()
         beat.join(timeout=5)
