@@ -245,6 +245,7 @@ function TrainForm({
         const known =
           field === "name" ||
           field === "dataset_ids" ||
+          field === "mode" ||
           (field?.startsWith("params.") && modeProps.some(([k]) => `params.${k}` === field));
         if (known) {
           form.setError(
@@ -374,24 +375,37 @@ function TrainForm({
           </Section>
 
           <Section title="Mode">
-            <ToggleGroup
-              type="single"
-              variant="outline"
-              spacing={0}
-              value={mode}
-              onValueChange={(v) => v && changeMode(v as Mode)}
-              aria-label="Mode"
-              aria-describedby="mode-hint"
-            >
-              {MODES.map((m) => (
-                <ToggleGroupItem key={m.value} value={m.value} className="px-4">
-                  {m.label}
-                </ToggleGroupItem>
-              ))}
-            </ToggleGroup>
-            <p id="mode-hint" className="mt-2 text-zinc-500" data-testid="mode-hint">
-              {modeInfo.hint}
-            </p>
+            <FormField
+              control={form.control}
+              name="mode"
+              render={() => (
+                <FormItem className="gap-0">
+                  <ToggleGroup
+                    type="single"
+                    variant="outline"
+                    spacing={0}
+                    value={mode}
+                    onValueChange={(v) => {
+                      if (!v) return;
+                      form.clearErrors("mode");
+                      changeMode(v as Mode);
+                    }}
+                    aria-label="Mode"
+                    aria-describedby="mode-hint"
+                  >
+                    {MODES.map((m) => (
+                      <ToggleGroupItem key={m.value} value={m.value} className="px-4">
+                        {m.label}
+                      </ToggleGroupItem>
+                    ))}
+                  </ToggleGroup>
+                  <p id="mode-hint" className="mt-2 text-zinc-500" data-testid="mode-hint">
+                    {modeInfo.hint}
+                  </p>
+                  <FormMessage className="mt-1 text-xs" />
+                </FormItem>
+              )}
+            />
           </Section>
 
           {labelProps.length > 0 && (

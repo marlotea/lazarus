@@ -165,7 +165,7 @@ function ModelViewBody({
     ));
   }
   if (view === "comparison") {
-    const groups = byComparison(models, comparisons);
+    const groups = byComparison(models, comparisons, datasets);
     if (!groups.length) return <p className="px-5 py-8 text-center text-zinc-500">No comparisons yet.</p>;
     const name = (id: string) => datasets.find((d) => d.id === id)?.name;
     return groups.map(({ comparison: c, A, B }) => (

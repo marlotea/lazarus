@@ -14,12 +14,19 @@ import { StatusBadge } from "@/components/models/status-badge";
 import { ApiError, api, modeSchemas, queryKeys, type CebraSchema, type ModelDetail } from "@/lib/api";
 import { formatDateTime, formatDuration } from "@/lib/format";
 import { formatLoss, modelLabel, sourceLabel } from "@/lib/models";
+import { mergeLabel } from "@/lib/ops";
 import { setPanel } from "@/lib/panel";
 import { pollWhileActive, useCebraSchema } from "@/lib/queries";
 import { binningSummary, modeLabel, paramRows } from "@/lib/schema-form";
 
 const notFound = (err: unknown) =>
   err instanceof ApiError && (err.status === 404 || err.status === 422);
+
+/** An output row names its source: a merged model has one row per source. */
+function outputLabel(m: ModelDetail, o: ModelDetail["outputs"][number]): string {
+  const source = m.sources.find((s) => s.eid === o.eid && s.region === o.region);
+  return source ? sourceLabel(source) : o.region;
+}
 
 /** Side panel with one model: its frozen dataset, its config, what training wrote. */
 export function ModelDetailPanel({
@@ -99,7 +106,7 @@ function ModelBody({
         </ul>
         <Pairs
           rows={[
-            ["Merge", m.merge],
+            ["Merge", mergeLabel(m.merge)],
             ["Binning", binningSummary({ ...m.window, bin_size_ms: m.bin_size_ms })],
           ]}
         />
@@ -147,7 +154,7 @@ function ModelBody({
             {m.outputs.map((o) => (
               <li key={`${o.eid}|${o.region}`} className="rounded-md border border-zinc-200 px-3 py-2">
                 <p className="font-mono text-xs text-zinc-500">
-                  {o.region} · {o.n_units ?? "—"} units · {o.n_samples ?? "—"} samples
+                  {outputLabel(m, o)} · {o.n_units ?? "—"} units · {o.n_samples ?? "—"} samples
                 </p>
                 <p className="mt-0.5 font-mono text-xs break-all">{o.embedding_path ?? "—"}</p>
               </li>

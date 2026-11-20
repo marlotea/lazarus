@@ -567,7 +567,7 @@ export interface components {
             /** Parent Id */
             parent_id: string | null;
             /** Op */
-            op: components["schemas"]["SubsetOp"] | components["schemas"]["TrialSplitOp"] | components["schemas"]["AttributeSplitOp"];
+            op: components["schemas"]["SubsetOp"] | components["schemas"]["TrialSplitOp"] | components["schemas"]["AttributeSplitOp"] | components["schemas"]["PseudoPopulationMergeOp"] | components["schemas"]["MultiSessionMergeOp"];
             /** Split Id */
             split_id: string | null;
             /** Split Group */
@@ -589,7 +589,7 @@ export interface components {
             /** Parent Id */
             parent_id?: string | null;
             /** Op */
-            op: components["schemas"]["SubsetOp"] | components["schemas"]["TrialSplitOp"] | components["schemas"]["AttributeSplitOp"];
+            op: components["schemas"]["SubsetOp"] | components["schemas"]["TrialSplitOp"] | components["schemas"]["AttributeSplitOp"] | components["schemas"]["PseudoPopulationMergeOp"] | components["schemas"]["MultiSessionMergeOp"];
             /** Dataset Id */
             dataset_id?: string | null;
         };
@@ -608,7 +608,7 @@ export interface components {
             /** Parent Id */
             parent_id?: string | null;
             /** Op */
-            op: components["schemas"]["SubsetOp"] | components["schemas"]["TrialSplitOp"] | components["schemas"]["AttributeSplitOp"];
+            op: components["schemas"]["SubsetOp"] | components["schemas"]["TrialSplitOp"] | components["schemas"]["AttributeSplitOp"] | components["schemas"]["PseudoPopulationMergeOp"] | components["schemas"]["MultiSessionMergeOp"];
         };
         /** Experiment */
         Experiment: {
@@ -733,7 +733,7 @@ export interface components {
             /** Uses */
             uses: components["schemas"]["ModelUse"][];
             /** Merge */
-            merge: string;
+            merge: "none" | components["schemas"]["PseudoPopulation"] | components["schemas"]["MultiSession"];
             window: components["schemas"]["Window"];
             /** Bin Size Ms */
             bin_size_ms: number;
@@ -820,6 +820,34 @@ export interface components {
             /** Reused */
             reused: boolean;
         };
+        /**
+         * MultiSession
+         * @description CEBRA multi-session: one model over all sessions, each keeping its own units.
+         */
+        MultiSession: {
+            /**
+             * Method
+             * @constant
+             */
+            method: "multi_session";
+        };
+        /**
+         * MultiSessionMergeOp
+         * @description CEBRA multi-session: one model learns a shared embedding; each session keeps its own
+         *     units.
+         */
+        MultiSessionMergeOp: {
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "merge";
+            /**
+             * Method
+             * @constant
+             */
+            method: "multi_session";
+        };
         /** PlannedModel */
         PlannedModel: {
             /**
@@ -829,7 +857,8 @@ export interface components {
             dataset_id: string;
             /** Key */
             key: string;
-            source: components["schemas"]["SourceInfo"];
+            /** Sources */
+            sources: components["schemas"]["SourceInfo"][];
             /** Model Id */
             model_id: string | null;
             /** Reused */
@@ -858,6 +887,40 @@ export interface components {
             summary: components["schemas"]["Summary"];
             /** Sources */
             sources: components["schemas"]["SourceInfo"][];
+        };
+        /**
+         * PseudoPopulation
+         * @description One population out of every source: the units of all probes and sessions in one matrix.
+         *     Across sessions, trials are joined at random from `seed`; each session contributes as many
+         *     trials as the smallest one has.
+         */
+        PseudoPopulation: {
+            /**
+             * Method
+             * @constant
+             */
+            method: "pseudo_population";
+            /** Seed */
+            seed: number;
+        };
+        /**
+         * PseudoPopulationMergeOp
+         * @description One population: units from every probe and session in one matrix, trials joined at
+         *     random across sessions.
+         */
+        PseudoPopulationMergeOp: {
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "merge";
+            /**
+             * Method
+             * @constant
+             */
+            method: "pseudo_population";
+            /** Seed */
+            seed: number;
         };
         /**
          * Run
@@ -1015,6 +1078,8 @@ export interface components {
             units: number;
             /** Trials */
             trials: number;
+            /** Trials Dropped */
+            trials_dropped: number;
             /** Models */
             models: number;
         };

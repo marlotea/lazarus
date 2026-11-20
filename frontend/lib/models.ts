@@ -20,7 +20,7 @@ export function sourceLabel(s: Pick<SourceInfo, "subject" | "session_date" | "re
 
 export const formatLoss = (loss: number | null) => (loss === null ? "—" : loss.toFixed(4));
 
-/** A model trains on one source until merging lands. */
+/** `KS096 · 2020-01-14 · CA1`, or every source joined by `+` for a merged model. */
 export function modelLabel(m: Pick<ModelSummary, "sources">): string {
   return m.sources.map(sourceLabel).join(" + ");
 }
@@ -60,14 +60,32 @@ export function byDataset(models: ModelSummary[], datasets: readonly Dataset[]):
 
 export type ComparisonGroup = { comparison: Comparison; A: ModelSummary[]; B: ModelSummary[] };
 
+const sourceKey = (s: Pick<SourceInfo, "eid" | "region">) => `${s.eid}|${s.region}`;
+
+/** The dataset's models in the order of its sources, so the two sides of a comparison list
+ *  the same session and region on the same row. */
+function inSourceOrder(models: ModelSummary[], dataset: Dataset | undefined): ModelSummary[] {
+  if (!dataset) return models;
+  const at = new Map(dataset.sources.map((s, i) => [sourceKey(s), i]));
+  const rank = (m: ModelSummary) =>
+    Math.min(at.size, ...m.sources.map((s) => at.get(sourceKey(s)) ?? at.size));
+  return [...models].sort((a, b) => rank(a) - rank(b));
+}
+
 export function byComparison(
   models: ModelSummary[],
   comparisons: readonly Comparison[],
+  datasets: readonly Dataset[] = [],
 ): ComparisonGroup[] {
+  const side = (id: string) =>
+    inSourceOrder(
+      models.filter((m) => usedFor(m, id)),
+      datasets.find((d) => d.id === id),
+    );
   return comparisons.map((c) => ({
     comparison: c,
-    A: models.filter((m) => usedFor(m, c.dataset_a_id)),
-    B: models.filter((m) => usedFor(m, c.dataset_b_id)),
+    A: side(c.dataset_a_id),
+    B: side(c.dataset_b_id),
   }));
 }
 

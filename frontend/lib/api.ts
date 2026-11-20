@@ -87,8 +87,13 @@ export type Dataset = Schemas["Dataset"];
 export type SubsetOp = Schemas["SubsetOp"];
 export type TrialSplitOp = Schemas["TrialSplitOp"];
 export type AttributeSplitOp = Schemas["AttributeSplitOp"];
+export type PseudoPopulationMergeOp = Schemas["PseudoPopulationMergeOp"];
+export type MultiSessionMergeOp = Schemas["MultiSessionMergeOp"];
+export type MergeOp = PseudoPopulationMergeOp | MultiSessionMergeOp;
 /** The backend's `Operation` union; `lib/ops.ts` is the only place that reads `kind`. */
-export type Operation = SubsetOp | TrialSplitOp | AttributeSplitOp;
+export type Operation = SubsetOp | TrialSplitOp | AttributeSplitOp | MergeOp;
+/** What a resolved dataset was merged into: `"none"`, or one method with its fields. */
+export type Merge = ModelDetail["merge"];
 export type DatasetWrite = Schemas["DatasetWrite"];
 export type DatasetDraft = Schemas["DatasetDraft"];
 export type DatasetPreview = Schemas["DatasetPreview"];

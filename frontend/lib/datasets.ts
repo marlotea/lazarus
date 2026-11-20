@@ -13,6 +13,12 @@ export function sizeLine(s: Summary): string {
   ].join(" · ");
 }
 
+/** `joins 578 trials per session · drops 111`, or null when no join drops anything. */
+export function joinLine(s: Summary): string | null {
+  if (!s.trials_dropped) return null;
+  return `joins ${s.trials.toLocaleString("en-US")} trials per session · drops ${s.trials_dropped.toLocaleString("en-US")}`;
+}
+
 export type TreeRow = { dataset: Dataset; depth: number };
 
 /** Datasets as the API lists them (a parent before its children), each with its depth under

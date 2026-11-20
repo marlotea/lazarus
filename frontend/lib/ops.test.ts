@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { Operation, SourceInfo } from "@/lib/api";
 import {
+  MERGE_METHODS,
   OPS,
   OP_KINDS,
   attributeValues,
   describeOp,
+  mergeLabel,
   opKind,
   opLabel,
   opParts,
@@ -24,7 +26,7 @@ const src = (subject: string, region: string, eid = `e-${subject}`): SourceInfo 
 
 describe("operation registry", () => {
   it("has one entry per member of the union", () => {
-    expect(OP_KINDS).toEqual(["subset", "split:trials", "split:attribute"]);
+    expect(OP_KINDS).toEqual(["subset", "merge", "split:trials", "split:attribute"]);
     for (const k of OP_KINDS) expect(opKind(OPS[k].initial())).toBe(k);
   });
 
@@ -53,6 +55,21 @@ describe("operation registry", () => {
       "by session · 1 vs 2",
     );
     expect(opParts({ kind: "subset" })).toBe(1);
+
+    const pseudo: Operation = { kind: "merge", method: "pseudo_population", seed: 5 };
+    expect([opLabel(pseudo), describeOp(pseudo), opParts(pseudo)]).toEqual([
+      "Merge",
+      "one population · seed 5",
+      1,
+    ]);
+    expect(describeOp({ kind: "merge", method: "multi_session" })).toBe("CEBRA multi-session");
+  });
+
+  it("names a trained model's merge", () => {
+    expect(mergeLabel("none")).toBe("Not merged");
+    expect(mergeLabel({ method: "pseudo_population", seed: 7 })).toBe("One population · seed 7");
+    expect(mergeLabel({ method: "multi_session" })).toBe("CEBRA multi-session");
+    expect(MERGE_METHODS.map((m) => m.value)).toEqual(["pseudo_population", "multi_session"]);
   });
 
   it("says what blocks a save", () => {
@@ -62,8 +79,13 @@ describe("operation registry", () => {
     expect(
       opProblem({ kind: "split", by: "attribute", field: "region", a: ["CA1"], b: [] }),
     ).toMatch(/A and one in B/);
-    const seed = OPS["split:trials"].initial().seed;
-    expect(Number.isInteger(seed) && seed >= 0 && seed < 2 ** 31).toBe(true);
+    expect(opProblem({ kind: "merge", method: "multi_session" })).toBeNull();
+    expect(opProblem({ kind: "merge", method: "pseudo_population", seed: NaN })).toMatch(/seed/);
+    for (const k of ["split:trials", "merge"] as const) {
+      const op = OPS[k].initial();
+      const seed = "seed" in op ? op.seed : NaN;
+      expect(Number.isInteger(seed) && seed >= 0 && seed < 2 ** 31).toBe(true);
+    }
   });
 
   it("strips a split's group from its name", () => {

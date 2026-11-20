@@ -1,6 +1,6 @@
 "use client";
 
-import { useId } from "react";
+import { useId, useState } from "react";
 import { Shuffle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,10 +9,12 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { Operation, SourceInfo, SubsetOp } from "@/lib/api";
 import {
   ATTRIBUTE_FIELDS,
+  MERGE_METHODS,
   attributeValues,
   opKind,
   randomSeed,
   type AttributeField,
+  type MergeMethod,
   type OpKind,
   type OpOf,
 } from "@/lib/ops";
@@ -27,6 +29,7 @@ type FormProps<K extends OpKind> = {
 /** The form of each operation kind, keyed like `OPS`. */
 const OP_FORMS: { [K in OpKind]: (props: FormProps<K>) => React.ReactNode } = {
   subset: SubsetForm,
+  merge: MergeForm,
   "split:trials": TrialSplitForm,
   "split:attribute": AttributeSplitForm,
 };
@@ -127,38 +130,99 @@ function ChipFilter({
   );
 }
 
+function SeedField({
+  value,
+  onChange,
+}: {
+  value: number;
+  onChange: (seed: number) => void;
+}) {
+  const id = useId();
+  return (
+    <div className="grid gap-1.5">
+      <Label htmlFor={id}>Seed</Label>
+      <div className="flex gap-1.5">
+        <Input
+          id={id}
+          type="number"
+          min={0}
+          inputMode="numeric"
+          className="font-mono text-xs"
+          value={Number.isNaN(value) ? "" : value}
+          onChange={(e) => onChange(e.target.value === "" ? NaN : Number(e.target.value))}
+        />
+        <Button
+          type="button"
+          variant="outline"
+          size="icon"
+          aria-label="New random seed"
+          title="New random seed"
+          onClick={() => onChange(randomSeed())}
+        >
+          <Shuffle aria-hidden />
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function MergeForm({ op, onChange }: FormProps<"merge">) {
+  const methodId = useId();
+  // Kept so switching to multi-session and back does not lose the seed that was typed.
+  const [lastSeed, setLastSeed] = useState(
+    op.method === "pseudo_population" ? op.seed : randomSeed(),
+  );
+  const method = MERGE_METHODS.find((m) => m.value === op.method)!;
+
+  function pick(next: MergeMethod) {
+    if (op.method === "pseudo_population") setLastSeed(op.seed);
+    onChange(
+      next === "pseudo_population"
+        ? { kind: "merge", method: next, seed: lastSeed }
+        : { kind: "merge", method: next },
+    );
+  }
+
+  return (
+    <div className="grid gap-4" data-testid="merge-form">
+      <div className="grid gap-1.5">
+        <span id={methodId} className="text-sm font-medium">
+          Method
+        </span>
+        <ToggleGroup
+          type="single"
+          variant="outline"
+          size="sm"
+          spacing={0}
+          value={op.method}
+          onValueChange={(v) => v && pick(v as MergeMethod)}
+          aria-labelledby={methodId}
+        >
+          {MERGE_METHODS.map((m) => (
+            <ToggleGroupItem key={m.value} value={m.value} className="px-3">
+              {m.label}
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
+        <p className="text-zinc-500" data-testid="merge-hint">
+          {method.hint}
+        </p>
+      </div>
+      {op.method === "pseudo_population" && (
+        <div className="max-w-56">
+          <SeedField value={op.seed} onChange={(v) => onChange({ ...op, seed: v })} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 function TrialSplitForm({ op, onChange }: FormProps<"split:trials">) {
-  const seedId = useId();
   const ratioId = useId();
   const ratio = op.ratio ?? 0.5;
   return (
     <div className="grid grid-cols-2 gap-x-5 gap-y-4" data-testid="trial-split-form">
-      <div className="grid gap-1.5">
-        <Label htmlFor={seedId}>Seed</Label>
-        <div className="flex gap-1.5">
-          <Input
-            id={seedId}
-            type="number"
-            min={0}
-            inputMode="numeric"
-            className="font-mono text-xs"
-            value={Number.isNaN(op.seed) ? "" : op.seed}
-            onChange={(e) =>
-              onChange({ ...op, seed: e.target.value === "" ? NaN : Number(e.target.value) })
-            }
-          />
-          <Button
-            type="button"
-            variant="outline"
-            size="icon"
-            aria-label="New random seed"
-            title="New random seed"
-            onClick={() => onChange({ ...op, seed: randomSeed() })}
-          >
-            <Shuffle aria-hidden />
-          </Button>
-        </div>
-      </div>
+      <SeedField value={op.seed} onChange={(seed) => onChange({ ...op, seed })} />
       <div className="grid gap-1.5">
         <Label htmlFor={ratioId}>A takes (% of trials)</Label>
         <Input

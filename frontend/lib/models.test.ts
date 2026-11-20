@@ -18,23 +18,22 @@ const askedBy = (run_id: string, dataset_id: string | null, reused = false) => (
   reused,
 });
 
-const model = (id: string, status: ModelSummary["status"], uses: ModelSummary["uses"]) =>
-  ({
-    id,
-    status,
-    uses,
-    sources: [
-      {
-        eid: "e",
-        region: "CA1",
-        subject: "KS096",
-        lab: "lab",
-        session_date: "2020-01-14",
-        n_units: 5,
-        n_trials: 50,
-      },
-    ],
-  }) as ModelSummary;
+const source = (eid: string, region: string) => ({
+  eid,
+  region,
+  subject: "KS096",
+  lab: "lab",
+  session_date: "2020-01-14",
+  n_units: 5,
+  n_trials: 50,
+});
+
+const model = (
+  id: string,
+  status: ModelSummary["status"],
+  uses: ModelSummary["uses"],
+  sources = [source("e", "CA1")],
+) => ({ id, status, uses, sources }) as ModelSummary;
 
 const m1 = model("m1", "succeeded", [askedBy("r1", "a"), askedBy("r2", "a", true)]);
 const m2 = model("m2", "queued", [askedBy("r1", "b")]);
@@ -68,6 +67,29 @@ describe("model views", () => {
     const c = { id: "c1", name: "C1", dataset_a_id: "a", dataset_b_id: "b" } as Comparison;
     const [g] = byComparison(models, [c]);
     expect([g.A.map((m) => m.id), g.B.map((m) => m.id)]).toEqual([["m1"], ["m2", "m3"]]);
+  });
+
+  it("lists both sides of a comparison in the datasets' source order", () => {
+    const c = { id: "c1", name: "C1", dataset_a_id: "a", dataset_b_id: "b" } as Comparison;
+    const sources = [source("e1", "CA1"), source("e2", "CA1")];
+    // The models arrive newest first, which is the reverse of the sources on one side.
+    const a2 = model("a2", "succeeded", [askedBy("r1", "a")], [sources[1]]);
+    const a1 = model("a1", "succeeded", [askedBy("r1", "a")], [sources[0]]);
+    const b1 = model("b1", "succeeded", [askedBy("r1", "b")], [sources[0]]);
+    const b2 = model("b2", "succeeded", [askedBy("r1", "b")], [sources[1]]);
+    const datasets = [
+      { id: "a", name: "A", sources },
+      { id: "b", name: "B", sources },
+    ] as Dataset[];
+    const [g] = byComparison([a2, a1, b1, b2], [c], datasets);
+    expect([g.A.map((m) => m.id), g.B.map((m) => m.id)]).toEqual([
+      ["a1", "a2"],
+      ["b1", "b2"],
+    ]);
+    // A merged dataset trains one model over every source; it stays first.
+    const merged = model("merged", "succeeded", [askedBy("r1", "a")], sources);
+    const [one] = byComparison([a2, merged], [c], datasets);
+    expect(one.A.map((m) => m.id)).toEqual(["merged", "a2"]);
   });
 
   it("lists each run's models with whether they were reused", () => {

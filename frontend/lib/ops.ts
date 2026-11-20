@@ -3,6 +3,8 @@
 
 import type {
   AttributeSplitOp,
+  Merge,
+  MergeOp,
   Operation,
   SourceInfo,
   SubsetOp,
@@ -10,14 +12,17 @@ import type {
 } from "@/lib/api";
 import { plural } from "@/lib/format";
 
-export type OpKind = "subset" | "split:trials" | "split:attribute";
+export type OpKind = "subset" | "merge" | "split:trials" | "split:attribute";
 export type OpOf<K extends OpKind> = K extends "subset"
   ? SubsetOp
-  : K extends "split:trials"
-    ? TrialSplitOp
-    : AttributeSplitOp;
+  : K extends "merge"
+    ? MergeOp
+    : K extends "split:trials"
+      ? TrialSplitOp
+      : AttributeSplitOp;
 
 export type AttributeField = AttributeSplitOp["field"];
+export type MergeMethod = MergeOp["method"];
 
 type Entry<K extends OpKind> = {
   label: string;
@@ -32,6 +37,9 @@ type Entry<K extends OpKind> = {
 };
 
 export const randomSeed = () => Math.floor(Math.random() * 2 ** 31);
+
+const SEED_PROBLEM = "The seed is a whole number from 0 to 2147483647";
+const isSeed = (seed: number) => Number.isInteger(seed) && seed >= 0 && seed < 2 ** 31;
 
 /** `regions CA1, DG`, or with `count`, `2 sessions`. */
 const list = (word: string, values: readonly unknown[] | null | undefined, count = false) =>
@@ -56,6 +64,18 @@ export const OPS: { [K in OpKind]: Entry<K> } = {
         .join(" · ") || "everything",
     problem: () => null,
   },
+  merge: {
+    label: "Merge",
+    hint: "every source trains as one model instead of one model each.",
+    parts: 1,
+    initial: () => ({ kind: "merge", method: "pseudo_population", seed: randomSeed() }),
+    describe: (op) =>
+      op.method === "pseudo_population"
+        ? `one population · seed ${op.seed}`
+        : "CEBRA multi-session",
+    problem: (op) =>
+      op.method === "pseudo_population" && !isSeed(op.seed) ? SEED_PROBLEM : null,
+  },
   "split:trials": {
     label: "Split by trials",
     hint: "each session's trials split at random into A and B; both keep every source.",
@@ -66,8 +86,8 @@ export const OPS: { [K in OpKind]: Entry<K> } = {
       return `seed ${op.seed} · ${a}/${100 - a}`;
     },
     problem: (op) =>
-      !Number.isInteger(op.seed) || op.seed < 0 || op.seed >= 2 ** 31
-        ? "The seed is a whole number from 0 to 2147483647"
+      !isSeed(op.seed)
+        ? SEED_PROBLEM
         : !((op.ratio ?? 0.5) > 0 && (op.ratio ?? 0.5) < 1)
           ? "A takes more than 0% and less than 100% of the trials"
           : null,
@@ -90,6 +110,31 @@ export const OP_KINDS = Object.keys(OPS) as OpKind[];
 
 export function opKind(op: Operation): OpKind {
   return op.kind === "split" ? `split:${op.by}` : op.kind;
+}
+
+/** The merge methods as the editor offers them, with the one-line hint of each. */
+export const MERGE_METHODS: { value: MergeMethod; label: string; hint: string }[] = [
+  {
+    value: "pseudo_population",
+    label: "One population",
+    hint:
+      "Units from every probe and session become one matrix. Across sessions, trials are " +
+      "joined at random (seed); each session gives as many trials as the smallest.",
+  },
+  {
+    value: "multi_session",
+    label: "CEBRA multi-session",
+    hint:
+      "One model learns a shared embedding; each session keeps its own units. Needs a " +
+      "behaviour label.",
+  },
+];
+
+/** `One population · seed 5`, or `Not merged`: how a trained model's merge reads. */
+export function mergeLabel(merge: Merge): string {
+  if (merge === "none") return "Not merged";
+  const method = MERGE_METHODS.find((m) => m.value === merge.method)!;
+  return merge.method === "pseudo_population" ? `${method.label} · seed ${merge.seed}` : method.label;
 }
 
 export function opEntry<K extends OpKind>(op: OpOf<K>): Entry<K> {

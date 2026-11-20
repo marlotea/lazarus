@@ -35,7 +35,7 @@ import {
   type ExperimentData,
   type Operation,
 } from "@/lib/api";
-import { nextName, sizeLine, splitGroup, subtree, treeRows } from "@/lib/datasets";
+import { joinLine, nextName, sizeLine, splitGroup, subtree, treeRows } from "@/lib/datasets";
 import { plural } from "@/lib/format";
 import { sourceLabel } from "@/lib/models";
 import { OPS, OP_KINDS, opKind, opParts, opProblem, splitBase, type OpKind } from "@/lib/ops";
@@ -350,10 +350,20 @@ function Preview({
               data-testid="preview-part"
               data-group={p.split_group ?? undefined}
             >
-              <p className="border-b border-zinc-200 px-3 py-2">
-                {p.split_group && <span className="mr-2 font-semibold">{p.split_group}</span>}
-                <span className="text-[13px] text-zinc-600">{sizeLine(p.summary)}</span>
-              </p>
+              <div className="grid gap-0.5 border-b border-zinc-200 px-3 py-2">
+                <p>
+                  {p.split_group && <span className="mr-2 font-semibold">{p.split_group}</span>}
+                  <span className="mr-2">
+                    Trains {plural(p.summary.models, "model")}
+                  </span>
+                  <span className="text-[13px] text-zinc-600">{sizeLine(p.summary)}</span>
+                </p>
+                {joinLine(p.summary) && (
+                  <p className="text-[13px] text-zinc-600" data-testid="join-line">
+                    {joinLine(p.summary)}
+                  </p>
+                )}
+              </div>
               <ul className="grid gap-0.5 px-3 py-2" role="list">
                 {p.sources.slice(0, PREVIEW_ROWS).map((s) => (
                   <li key={`${s.eid}|${s.region}`} className="flex justify-between gap-3">
