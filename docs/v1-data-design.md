@@ -65,6 +65,17 @@ Operations (a Pydantic discriminated union in the backend, a matching union in t
 | `split` | `by: trials` with `seed`, `ratio`; or `by: attribute` with `field` (subject, session, region) and the values for A and B | Two sibling datasets, A and B |
 | `binning` | any of `phase` (pre_stim, stim, move, feedback), `align_event`, `pre_s`, `post_s`, `bin_size_ms` | The same sources, binned or cut differently. Unset fields inherit |
 
+A merge cannot sit under a merge; a subset or split below one keeps it, so each group of a
+split is its own merged dataset. What a merged dataset can be trained with follows from how
+the matrix is built, and is rejected at queue time (422) rather than at training time:
+
+- A pseudo-population of more than one session joins different sessions' behaviour on one
+  row, so only `time_in_trial` can be a label there. One session joins nothing and keeps all
+  of its labels.
+- cebra 0.6.1 trains multi-session only in behaviour mode, with continuous labels or one
+  discrete label but not both, and from at least two sessions. `time_in_trial` joins the
+  continuous labels for it, and is useful to any model on its own.
+
 Binning (`bin_size_ms`) and the window move from the run's preprocessing params into the data
 tree. The pool holds the defaults; a `binning` dataset overrides any of them for itself and its
 children. The dataset alone determines X, and two bin sizes give two keys. CEBRA params stay in
@@ -93,7 +104,7 @@ trial_splits    (id, dataset_id, eid, seed, ratio, group_a int[], group_b int[])
 comparisons     (id, experiment_id, name, dataset_a_id, dataset_b_id, phases text[])
 models          (id, workspace_id, key unique, dataset_id, dataset_snapshot jsonb,
                  mode, params jsonb, status, progress, error, output_dir, final_loss, ...)
-model_outputs   (model_id, eid, region, n_units, n_samples, embedding_path)       -- one row, or one per session for multi_session
+model_outputs   (model_id, eid, region, n_units, n_samples, embedding_path)       -- one row per source, whatever the merge
 runs            (id, experiment_id, name, created_at)
 run_models      (run_id, model_id, reused bool)
 ```
