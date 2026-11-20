@@ -21,7 +21,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.data.spec import ResolvedDataset, model_key
+from app.data.spec import ResolvedDataset, model_key, training_problem
 from app.db import get_db
 from app.deps import get_workspace_id
 from app.models import Dataset, Model, ModelOutput, RunModel
@@ -29,8 +29,8 @@ from app.models import Run as RunRow
 from app.routers.data import resolve_or_409
 from app.routers.experiments import _require_experiment
 from app.schemas.binning import Binning
-from app.schemas.cebra import PARAMS_BY_MODE, CebraModeSchemas, CebraSchema
-from app.schemas.datasets import SourceInfo, sources_of
+from app.schemas.cebra import PARAMS_BY_MODE, CebraModeSchemas, CebraParams, CebraSchema
+from app.schemas.datasets import sources_of
 from app.schemas.runs import (
     ModelDetail,
     ModelSummary,
@@ -143,8 +143,19 @@ class _Plan:
         return out
 
 
+def _require_trainable(unit: ResolvedDataset, mode: str, params: CebraParams) -> None:
+    """422 when the dataset and the config cannot go together (the rules live in
+    `app.data.spec.training_problem`), on the field the problem names."""
+    problem = training_problem(unit, mode, params)
+    if problem is None:
+        return
+    loc = ["body", "params", problem.field] if problem.in_params else ["body", problem.field]
+    raise _body_error(status.HTTP_422_UNPROCESSABLE_CONTENT, "untrainable", loc, problem.message)
+
+
 def _plan(db: Session, workspace_id: uuid.UUID, experiment_id: uuid.UUID, body: TrainRequest):
-    params = _validate_params(PARAMS_BY_MODE[body.mode], body.params).model_dump(mode="json")
+    validated = _validate_params(PARAMS_BY_MODE[body.mode], body.params)
+    params = validated.model_dump(mode="json")
     _, _, resolved = resolve_or_409(db, experiment_id)
     wanted = list(dict.fromkeys(body.dataset_ids))
     unknown = [str(d) for d in wanted if d not in resolved]
@@ -167,6 +178,8 @@ def _plan(db: Session, workspace_id: uuid.UUID, experiment_id: uuid.UUID, body: 
             ["body", "dataset_ids"],
             "The chosen datasets have no data",
         )
+    for e in entries:
+        _require_trainable(e.unit, body.mode, validated)
     existing = {
         m.key: m
         for m in db.scalars(
@@ -190,7 +203,7 @@ def plan_run(
         PlannedModel(
             dataset_id=e.dataset_id,
             key=e.key,
-            source=SourceInfo.of(e.unit.sources[0]),
+            sources=sources_of(e.unit),
             model_id=plan.existing[e.key].id if e.key in plan.existing else None,
             reused=r,
         )
@@ -387,9 +400,11 @@ def get_model(
     m = db.get(Model, model_id)
     assert m is not None
     snapshot = ResolvedDataset.model_validate(m.dataset_snapshot)
-    outputs = db.scalars(
-        select(ModelOutput).where(ModelOutput.model_id == model_id).order_by(ModelOutput.created_at)
-    )
+    rows = db.scalars(select(ModelOutput).where(ModelOutput.model_id == model_id))
+    # In the dataset's source order: a merged model writes its rows in one transaction, so
+    # created_at cannot order them.
+    order = {(s.eid, s.region): i for i, s in enumerate(snapshot.sources)}
+    outputs = sorted(rows, key=lambda o: order.get((o.eid, o.region), len(order)))
     return ModelDetail(
         **summary.model_dump(),
         merge=snapshot.merge,

@@ -20,6 +20,8 @@ pytestmark = [
 
 S0, S1 = fake_sessions()[:2]  # FAKE01 CA1/DG/LP, FAKE01 CA1/VISp
 FAST = {"max_iterations": 100}
+PSEUDO = {"kind": "merge", "method": "pseudo_population", "seed": 11}
+MULTI = {"kind": "merge", "method": "multi_session"}
 
 
 @pytest.fixture
@@ -96,6 +98,72 @@ def test_queue_trains_one_model_per_source_and_reuses_them_next_time(client, set
     assert {m["status"] for m in models} == {"queued"}
     runs = client.get(f"/api/experiments/{exp}/runs").json()
     assert [r["name"] for r in runs] == ["time-02", "time-01"]
+
+
+def test_a_merged_dataset_plans_one_model_over_all_its_sources(client, setup):
+    exp, d = setup
+    [merged] = add_dataset(client, exp, "One population", PSEUDO)
+    planned = plan(client, exp, [merged["id"], d["all"]], **FAST)
+    assert (planned["new"], planned["reused"]) == (4, 0)  # 1 merged + 3 unmerged
+    [one] = [m for m in planned["models"] if m["dataset_id"] == merged["id"]]
+    assert [(s["subject"], s["region"]) for s in one["sources"]] == [
+        ("FAKE01", "CA1"),
+        ("FAKE01", "DG"),
+        ("FAKE01", "CA1"),  # S1, the second FAKE01 session
+    ]
+    run = queue(client, exp, [merged["id"]], **FAST)
+    assert run["progress"]["total"] == 1
+    model = client.get(f"/api/experiments/{exp}/runs/{run['id']}").json()["models"][0]
+    detail = client.get(f"/api/experiments/{exp}/models/{model['id']}").json()
+    assert detail["merge"] == {"method": "pseudo_population", "seed": 11}
+    assert len(detail["sources"]) == 3
+
+
+def test_a_merge_only_trains_with_a_config_that_fits_it(client, setup):
+    exp, d = setup
+    [pseudo] = add_dataset(client, exp, "One population", PSEUDO)
+    [multi] = add_dataset(client, exp, "Multi", MULTI)
+    [one_session] = add_dataset(client, exp, "One session", SUBSET | {"sessions": [str(S0.eid)]})
+    [alone] = add_dataset(client, exp, "Multi alone", MULTI, one_session["id"])
+
+    def locs(datasets, mode="time", **params):
+        res = client.post(
+            f"/api/experiments/{exp}/runs",
+            json={"name": "x-01", "mode": mode, "dataset_ids": datasets, "params": params},
+        )
+        assert res.status_code == 422, res.text
+        return [(tuple(e["loc"]), e["msg"]) for e in res.json()["detail"]]
+
+    beh = {"mode": "behaviour"} | FAST
+
+    # A join across sessions mixes the sessions' behaviour on every row.
+    [(loc, msg)] = locs([pseudo["id"]], continuous_labels=["wheel_velocity"], **beh)
+    assert loc == ("body", "params", "continuous_labels") and "time_in_trial" in msg
+    [(loc, _)] = locs([pseudo["id"]], continuous_labels=[], discrete_label="choice", **beh)
+    assert loc == ("body", "params", "discrete_label")
+    assert plan(client, exp, [pseudo["id"]], continuous_labels=["time_in_trial"], **beh)["new"] == 1
+
+    # Multi-session needs behaviour mode, one kind of label and two sessions.
+    [(loc, msg)] = locs([multi["id"]], **FAST)
+    assert loc == ("body", "mode") and "behaviour mode" in msg
+    assert locs([multi["id"]], continuous_labels=["time_in_trial"], mode="hybrid", **FAST)[0][
+        0
+    ] == ("body", "mode")
+    [(loc, msg)] = locs(
+        [multi["id"]], continuous_labels=["time_in_trial"], discrete_label="choice", **beh
+    )
+    assert loc == ("body", "params", "discrete_label") and "one kind of label" in msg
+    [(loc, msg)] = locs([alone["id"]], continuous_labels=["time_in_trial"], **beh)
+    assert loc == ("body", "dataset_ids") and "two sessions" in msg
+    assert plan(client, exp, [multi["id"]], continuous_labels=["time_in_trial"], **beh)["new"] == 1
+    assert (
+        plan(client, exp, [multi["id"]], continuous_labels=[], discrete_label="choice", **beh)[
+            "new"
+        ]
+        == 1
+    )
+    # A dataset that cannot train blocks the whole batch, so nothing was queued.
+    assert client.get(f"/api/experiments/{exp}/runs").json() == []
 
 
 def test_cache_spans_experiments_of_the_workspace(client, setup, new_experiment):

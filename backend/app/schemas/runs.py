@@ -4,6 +4,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, StringConstraints
 
+from app.data.spec import Merge
 from app.schemas.binning import Window
 from app.schemas.cebra import Mode
 from app.schemas.datasets import SourceInfo
@@ -29,7 +30,7 @@ class RunCreate(TrainRequest):
 class PlannedModel(BaseModel):
     dataset_id: uuid.UUID
     key: str
-    source: SourceInfo
+    sources: list[SourceInfo]  # one, or every source of a merged dataset
     model_id: uuid.UUID | None  # set when a model with this key exists
     reused: bool
 
@@ -95,7 +96,7 @@ class ModelOutput(BaseModel):
 class ModelDetail(ModelSummary):
     """A model with its frozen dataset snapshot and what training wrote."""
 
-    merge: str
+    merge: Merge
     window: Window
     bin_size_ms: int
     output_dir: str | None

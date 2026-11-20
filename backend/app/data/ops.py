@@ -4,6 +4,7 @@ resolver looks at a kind.
 
 Every operation has:
     parts            the outputs one save creates: (None,) for one dataset, ("A", "B") for a split
+    check(...)       raise `OpNotApplicable` if it cannot sit under this parent
     apply(...)       the parent's resolved dataset -> this output's
     assignments(...) per-session trial assignments to store with the split (empty if none)
 """
@@ -24,11 +25,17 @@ from pydantic import (
     model_validator,
 )
 
-from app.data.spec import Group, ResolvedDataset, Source
+from app.data.spec import Group, MultiSession, PseudoPopulation, ResolvedDataset, Source
 from app.pipeline.splits import make_split
 from app.schemas.catalog import ItemRef
 
 Part = Group | None
+
+ALREADY_MERGED = "This dataset is already merged; merge the dataset above it instead"
+
+
+class OpNotApplicable(ValueError):
+    """The operation cannot sit under this parent. The message is shown in the editor."""
 
 
 class Assignment(BaseModel):
@@ -50,6 +57,10 @@ class _Op(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     parts: ClassVar[tuple[Part, ...]] = (None,)
+
+    def check(self, parent: ResolvedDataset) -> None:
+        """Raise `OpNotApplicable` if this operation makes no sense under `parent`. Called
+        where a dataset is saved or previewed, so `apply` stays total."""
 
     def apply(self, parent: ResolvedDataset, part: Part, stored: Assignments) -> ResolvedDataset:
         raise NotImplementedError
@@ -127,6 +138,39 @@ class TrialSplitOp(_Op):
         return parent.model_copy(update={"sources": sources})
 
 
+class _MergeOp(_Op):
+    """Keeps every source and makes them train as one model. A subset or split below a merge
+    keeps it, so each group of a split is its own merged dataset."""
+
+    kind: Literal["merge"]
+
+    def check(self, parent: ResolvedDataset) -> None:
+        if parent.merge != "none":
+            raise OpNotApplicable(ALREADY_MERGED)
+
+
+class PseudoPopulationMergeOp(_MergeOp):
+    """One population: units from every probe and session in one matrix, trials joined at
+    random across sessions."""
+
+    method: Literal["pseudo_population"]
+    seed: int = Field(ge=0, lt=2**31)
+
+    def apply(self, parent: ResolvedDataset, part: Part, stored: Assignments) -> ResolvedDataset:
+        merge = PseudoPopulation(method="pseudo_population", seed=self.seed)
+        return parent.model_copy(update={"merge": merge})
+
+
+class MultiSessionMergeOp(_MergeOp):
+    """CEBRA multi-session: one model learns a shared embedding; each session keeps its own
+    units."""
+
+    method: Literal["multi_session"]
+
+    def apply(self, parent: ResolvedDataset, part: Part, stored: Assignments) -> ResolvedDataset:
+        return parent.model_copy(update={"merge": MultiSession(method="multi_session")})
+
+
 AttributeField = Literal["subject", "session", "region"]
 
 ATTRIBUTES: dict[str, Callable[[Source], str]] = {
@@ -162,16 +206,23 @@ class AttributeSplitOp(_Op):
 
 
 def _tag(value: Any) -> str | None:
-    """`kind`, refined by `by` for a split: one flat discriminator, so the OpenAPI schema is a
-    plain oneOf of the three models."""
+    """`kind`, refined by `by` for a split and `method` for a merge: one flat discriminator,
+    so the OpenAPI schema is a plain oneOf of the five models."""
     get = value.get if isinstance(value, dict) else lambda k: getattr(value, k, None)
-    return f"split:{get('by')}" if get("kind") == "split" else get("kind")
+    kind = get("kind")
+    if kind == "split":
+        return f"split:{get('by')}"
+    if kind == "merge":
+        return f"merge:{get('method')}"
+    return kind
 
 
 Operation = Annotated[
     Annotated[SubsetOp, Tag("subset")]
     | Annotated[TrialSplitOp, Tag("split:trials")]
-    | Annotated[AttributeSplitOp, Tag("split:attribute")],
+    | Annotated[AttributeSplitOp, Tag("split:attribute")]
+    | Annotated[PseudoPopulationMergeOp, Tag("merge:pseudo_population")]
+    | Annotated[MultiSessionMergeOp, Tag("merge:multi_session")],
     Discriminator(_tag),
 ]
 

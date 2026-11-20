@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import delete, func, or_, select, tuple_
 from sqlalchemy.orm import Session
 
-from app.data.ops import Assignments, Operation
+from app.data.ops import Assignments, Operation, OpNotApplicable
 from app.data.spec import ResolvedDataset
 from app.data.store import (
     TrialsNotLoaded,
@@ -139,6 +139,16 @@ def _parent(
     return resolved[parent_id]
 
 
+def _check_op(op: Operation, parent: ResolvedDataset) -> None:
+    """422 when the operation cannot sit under this parent (e.g. a merge under a merge)."""
+    try:
+        op.check(parent)
+    except OpNotApplicable as exc:
+        raise _body_error(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "op_not_applicable", "op", str(exc)
+        ) from exc
+
+
 def _names(name: str, parts: tuple) -> list[str]:
     return [name if p is None else f"{name} · {p}" for p in parts]
 
@@ -235,6 +245,7 @@ def preview_dataset(
     _require_experiment(db, workspace_id, experiment_id)
     root, _, resolved = resolve_or_409(db, experiment_id)
     parent = _parent(root, resolved, body.parent_id)
+    _check_op(body.op, parent)
     stored: Assignments = {}
     if body.dataset_id is not None:
         split_id = _require_dataset(db, experiment_id, body.dataset_id).split_id
@@ -258,6 +269,7 @@ def create_dataset(
     _require_free_names(db, experiment_id, names)
     root, _, resolved = resolve_or_409(db, experiment_id)
     parent = _parent(root, resolved, body.parent_id)
+    _check_op(body.op, parent)
 
     split_id = None
     if len(body.op.parts) > 1:
@@ -313,6 +325,7 @@ def update_dataset(
             "A dataset cannot be its own parent or sit below itself",
         )
     parent = _parent(root, resolved, body.parent_id)
+    _check_op(body.op, parent)
     names = _names(body.name, body.op.parts)
     _require_free_names(db, experiment_id, names, own=[d.id for d in group])
 

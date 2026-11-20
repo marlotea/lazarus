@@ -18,6 +18,8 @@ pytestmark = [
 
 S0, S1, S2 = fake_sessions()[:3]  # FAKE01 CA1/DG/LP, FAKE01 CA1/VISp, FAKE02 CA1/DG/PO
 TRIALS = "split", "trials"
+PSEUDO = {"kind": "merge", "method": "pseudo_population", "seed": 11}
+MULTI = {"kind": "merge", "method": "multi_session"}
 
 
 def by_trials(seed=81723, ratio=0.5):
@@ -63,6 +65,7 @@ def test_pool_loads_valid_trials_and_saves_binning(client, exp):
         "regions": 2,
         "units": S0.regions["CA1"] + S0.regions["DG"] + S2.regions["CA1"],
         "trials": n_valid(S0) + n_valid(S2),
+        "trials_dropped": 0,
         "models": 3,
     }
 
@@ -118,6 +121,51 @@ def test_split_by_attribute(client, exp):
     assert {s["subject"] for s in a["sources"]} == {"FAKE01"} and len(a["sources"]) == 2
     assert [s["subject"] for s in b["sources"]] == ["FAKE02"]
     assert session_trials(b) == {str(S2.eid): n_valid(S2)}  # all valid trials
+
+
+def test_merge_trains_one_model_and_cannot_sit_under_another_merge(client, exp):
+    put_pool(client, exp, [(S0, "CA1"), (S0, "DG"), (S2, "CA1")], bin_size_ms=50)
+    url = f"/api/experiments/{exp}/datasets"
+    [merged] = add_dataset(client, exp, "One population", PSEUDO)
+    assert merged["summary"]["models"] == 1
+    assert merged["summary"]["sessions"] == 2 and len(merged["sources"]) == 3
+    joined = min(n_valid(S0), n_valid(S2))
+    assert merged["summary"]["trials"] == joined
+    assert merged["summary"]["trials_dropped"] == n_valid(S0) + n_valid(S2) - 2 * joined
+    assert session_trials(merged) == {str(S0.eid): n_valid(S0), str(S2.eid): n_valid(S2)}
+
+    def op_error(res):
+        assert res.status_code == 422, res.text
+        assert [e["loc"] for e in res.json()["detail"]] == [["body", "op"]]
+        return res.json()["detail"][0]["msg"]
+
+    for again in (PSEUDO, MULTI):
+        assert "already merged" in op_error(
+            client.post(url, json={"name": "Again", "op": again, "parent_id": merged["id"]})
+        )
+    op_error(
+        client.post(
+            f"{url}/preview", json={"parent_id": merged["id"], "op": MULTI, "dataset_id": None}
+        )
+    )
+
+    # A subset or split below a merge keeps it: each half is its own merged dataset.
+    [ca1] = add_dataset(client, exp, "CA1 only", SUBSET | {"regions": ["CA1"]}, merged["id"])
+    assert ca1["summary"]["models"] == 1 and len(ca1["sources"]) == 2
+    a, b = add_dataset(client, exp, "Halves", by_trials(), merged["id"])
+    assert a["summary"]["models"] == b["summary"]["models"] == 1
+    assert a["summary"]["trials"] == min(
+        round(n_valid(S0) / 2), round(n_valid(S2) / 2)
+    )
+    assert session_trials(a)[str(S0.eid)] == round(n_valid(S0) / 2)
+
+    # Moving a merge under a merge is rejected on edit too.
+    [other] = add_dataset(client, exp, "Multi", MULTI)
+    moved = client.put(
+        f"{url}/{other['id']}",
+        json={"name": "Multi", "op": MULTI, "parent_id": merged["id"]},
+    )
+    assert "already merged" in op_error(moved)
 
 
 def test_edit_keeps_assignments_until_the_operation_changes(client, exp):

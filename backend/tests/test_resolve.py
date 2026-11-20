@@ -6,11 +6,12 @@ from datetime import date
 import pytest
 from pydantic import ValidationError
 
-from app.data.ops import OPERATION, Assignment
+from app.data.ops import OPERATION, Assignment, OpNotApplicable
 from app.data.resolve import Node, pool_root, resolve, resolve_tree
-from app.data.spec import Source, canonical_json, model_key
+from app.data.spec import Source, canonical_json, model_key, training_problem
 from app.pipeline.splits import make_split
 from app.schemas.binning import Binning
+from app.schemas.cebra import PARAMS_BY_MODE
 
 E1, E2, E3 = (uuid.UUID(int=i) for i in (1, 2, 3))
 
@@ -127,8 +128,126 @@ def test_tree_applies_ancestors_in_order():
     assert sorted(trials(tree[a_id])[E2] + trials(tree[split_id])[E2]) == list(range(20))
 
 
+PSEUDO = {"kind": "merge", "method": "pseudo_population", "seed": 5}
+MULTI = {"kind": "merge", "method": "multi_session"}
+
+
+def test_merge_operations_need_their_own_fields():
+    assert op(**PSEUDO).seed == 5
+    assert op(**MULTI).method == "multi_session"
+    for bad in (
+        {"kind": "merge"},
+        {"kind": "merge", "method": "both"},
+        {"kind": "merge", "method": "multi_session", "seed": 5},  # no seed to join with
+        {"kind": "merge", "method": "pseudo_population"},  # the seed is required
+        {"kind": "merge", "method": "pseudo_population", "seed": -1},
+    ):
+        with pytest.raises(ValidationError):
+            op(**bad)
+
+
+def test_merge_makes_every_source_one_training_unit():
+    merged = resolve(ROOT, [Node(None, op(**PSEUDO))])
+    assert pairs(merged) == pairs(ROOT)
+    assert merged.merge.method == "pseudo_population" and merged.merge.seed == 5
+    [unit] = merged.training_units()
+    assert unit == merged
+    # E1 and E3 have 10 trials, E2 has 20: the join keeps 10 of each and drops E2's extras.
+    s = merged.summary()
+    assert (s.sessions, s.units, s.trials, s.trials_dropped, s.models) == (3, 40, 10, 10, 1)
+
+    multi = resolve(ROOT, [Node(None, op(**MULTI))])
+    m = multi.summary()
+    assert (m.trials, m.trials_dropped, m.models) == (40, 0, 1)
+    assert len(multi.training_units()) == 1
+    assert len({merged.key, multi.key, ROOT.key}) == 3
+    other_seed = resolve(ROOT, [Node(None, op(**(PSEUDO | {"seed": 6})))])
+    assert other_seed.key != merged.key
+
+    empty = resolve(ROOT, [Node(None, op(kind="subset", items=[])), Node(None, op(**PSEUDO))])
+    assert empty.training_units() == []  # nothing to train
+
+
+def test_a_merge_of_a_merge_is_rejected_but_subsets_and_splits_keep_it():
+    merged = resolve(ROOT, [Node(None, op(**PSEUDO))])
+    for again in (PSEUDO, MULTI):
+        with pytest.raises(OpNotApplicable):
+            op(**again).check(merged)
+    op(**PSEUDO).check(ROOT)  # under an unmerged parent it is fine
+
+    ca1 = resolve(merged, [Node(None, op(kind="subset", regions=["CA1"]))])
+    assert ca1.merge == merged.merge and pairs(ca1) == [(E1, "CA1"), (E2, "CA1"), (E3, "CA1")]
+    split = op(kind="split", by="trials", seed=7, ratio=0.5)
+    halves = [resolve(merged, [Node(None, split, g)]) for g in ("A", "B")]
+    assert all(h.merge == merged.merge for h in halves)
+    # Split before join: each session still splits its own trials (E1 and E3 keep 5 of 10,
+    # E2 10 of 20), then the join keeps 5 of each.
+    for half in halves:
+        assert {e: len(t) for e, t in trials(half).items()} == {E1: 5, E2: 10, E3: 5}
+    assert [h.summary().trials for h in halves] == [5, 5]
+    assert [h.summary().trials_dropped for h in halves] == [5, 5]
+    by_subject = op(kind="split", by="attribute", field="subject", a=["M1"], b=["M2", "M3"])
+    group_a = resolve(merged, [Node(None, by_subject, "A")])
+    assert group_a.merge == merged.merge and group_a.summary().models == 1
+
+
+def params(mode, **fields):
+    return PARAMS_BY_MODE[mode].model_validate(fields)
+
+
+def test_only_some_configs_can_train_a_merged_dataset():
+    merged = resolve(ROOT, [Node(None, op(**PSEUDO))])
+    multi = resolve(ROOT, [Node(None, op(**MULTI))])
+    one_session = resolve(
+        ROOT, [Node(None, op(kind="subset", sessions=[str(E1)])), Node(None, op(**PSEUDO))]
+    )
+
+    def problem(dataset, mode, **fields):
+        p = training_problem(dataset, mode, params(mode, **fields))
+        return None if p is None else (p.field, p.in_params)
+
+    assert problem(ROOT, "time") is None
+    assert problem(ROOT, "behaviour", continuous_labels=["wheel_velocity"]) is None
+    assert problem(merged, "time") is None
+    assert problem(merged, "behaviour", continuous_labels=["time_in_trial"]) is None
+    # Joined rows mix the sessions' behaviour, so only time_in_trial survives.
+    assert problem(merged, "behaviour", continuous_labels=["wheel_velocity"]) == (
+        "continuous_labels",
+        True,
+    )
+    assert problem(merged, "hybrid", continuous_labels=["signed_contrast"]) == (
+        "continuous_labels",
+        True,
+    )
+    assert problem(merged, "behaviour", continuous_labels=[], discrete_label="choice") == (
+        "discrete_label",
+        True,
+    )
+    # One session joins nothing, so its own behaviour is still per row.
+    assert problem(one_session, "behaviour", continuous_labels=["wheel_velocity"]) is None
+
+    assert problem(multi, "behaviour", continuous_labels=["time_in_trial"]) is None
+    assert problem(multi, "behaviour", continuous_labels=[], discrete_label="choice") is None
+    assert problem(multi, "time") == ("mode", False)
+    assert problem(multi, "hybrid", continuous_labels=["time_in_trial"]) == ("mode", False)
+    assert problem(
+        multi, "behaviour", continuous_labels=["time_in_trial"], discrete_label="choice"
+    ) == ("discrete_label", True)
+    alone = resolve(
+        ROOT, [Node(None, op(kind="subset", sessions=[str(E1)])), Node(None, op(**MULTI))]
+    )
+    assert problem(alone, "behaviour", continuous_labels=["time_in_trial"]) == (
+        "dataset_ids",
+        False,
+    )
+
+
 def test_dataset_key_covers_the_data_not_the_catalog_info_or_order():
     key = ROOT.key
+    # Pinned: an unmerged dataset must keep the key it had before merging existed, so every
+    # model trained until now stays a cache hit.
+    assert key == "07d6ad840ff086a3d6990cb47905cd63d6ec8ec8d058eb736a37d2c7dd9a2fe7"
+    assert ROOT.merge == "none"
     shuffled = ROOT.model_copy(update={"sources": ROOT.sources[::-1]})
     relabelled = ROOT.model_copy(
         update={

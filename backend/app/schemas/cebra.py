@@ -21,7 +21,9 @@ from pydantic_core import PydanticCustomError
 Mode = Literal["time", "behaviour", "hybrid"]
 ModelArchitecture = Literal["offset10-model", "offset5-model", "offset36-model"]
 Distance = Literal["cosine", "euclidean"]
-ContinuousLabel = Literal["wheel_velocity", "signed_contrast"]
+# time_in_trial is the bin centre relative to the align event. It is the one label every
+# session shares row for row, so it is also what a merged dataset can align sessions by.
+ContinuousLabel = Literal["time_in_trial", "wheel_velocity", "signed_contrast"]
 DiscreteLabel = Literal["choice", "feedback"]
 
 LABELS_GROUP = {"x-group": "labels"}
