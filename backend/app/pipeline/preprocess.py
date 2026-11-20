@@ -46,6 +46,17 @@ log = logging.getLogger(__name__)
 
 WHEEL_FS = 1000  # Hz; wheel position is interpolated onto this grid before the gradient
 
+# The per-row arrays of every npz: the trial a row belongs to, where in the trial it sits and
+# the session's behaviour there. All but `time_in_trial` describe one session.
+ROW_KEYS = (
+    "trial_index",
+    "time_in_trial",
+    "wheel_velocity",
+    "signed_contrast",
+    "choice",
+    "feedback",
+)
+
 
 # --- pure binning core ------------------------------------------------------------------
 
@@ -228,6 +239,25 @@ def _as_int(values: np.ndarray) -> np.ndarray:
 # --- cache ------------------------------------------------------------------------------
 
 
+def sha256_of(key: Mapping[str, Any]) -> str:
+    """SHA-256 of a cache key as canonical JSON."""
+    blob = json.dumps(key, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(blob.encode()).hexdigest()
+
+
+def save_npz(path: Path, arrays: Mapping[str, np.ndarray]) -> None:
+    """Write `arrays` to `path`, creating its folder. The file appears atomically, so a
+    concurrent writer of the same (identical) file is harmless and no half file is cached."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.parent / f"{path.stem}.tmp-{uuid.uuid4().hex[:8]}.npz"
+    try:
+        np.savez_compressed(tmp, **arrays)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 def preprocess_hash(
     eid: uuid.UUID | str,
     region: str,
@@ -238,15 +268,15 @@ def preprocess_hash(
     """SHA-256 of (eid, region, sorted pids, binning, sorted trial ids)."""
     if not isinstance(params, Binning):
         params = Binning.model_validate(params)
-    key = {
-        "eid": str(eid),
-        "region": region,
-        "pids": sorted(str(p) for p in pids),
-        "preprocess": params.model_dump(mode="json"),
-        "trial_ids": sorted(int(t) for t in trial_ids),
-    }
-    blob = json.dumps(key, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(blob.encode()).hexdigest()
+    return sha256_of(
+        {
+            "eid": str(eid),
+            "region": region,
+            "pids": sorted(str(p) for p in pids),
+            "preprocess": params.model_dump(mode="json"),
+            "trial_ids": sorted(int(t) for t in trial_ids),
+        }
+    )
 
 
 def preprocess_item(
@@ -278,14 +308,7 @@ def preprocess_item(
     wheel = wheel_velocity(behaviour.wheel_times, behaviour.wheel_position)
     arrays = build_group(probes, behaviour, trial_ids, params, wheel)
 
-    root.mkdir(parents=True, exist_ok=True)
-    tmp = root / f"{path.stem}.tmp-{uuid.uuid4().hex[:8]}.npz"
-    try:
-        np.savez_compressed(tmp, **arrays)
-        os.replace(tmp, path)  # atomic; a concurrent writer's identical file is fine to replace
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
+    save_npz(path, arrays)
     log.info("%d rows x %d units", *arrays["X"].shape)
     return path
 

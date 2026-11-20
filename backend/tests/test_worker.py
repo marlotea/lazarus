@@ -21,7 +21,11 @@ pytestmark = [
 ]
 
 S = fake_sessions()[2]  # FAKE02: CA1 37, DG 29, PO 18 units
+S0 = fake_sessions()[0]  # FAKE01: CA1 64, DG 41, LP 23 units
 FAST = {"model_architecture": "offset5-model", "batch_size": 64, "max_iterations": 100}
+PSEUDO = {"kind": "merge", "method": "pseudo_population", "seed": 3}
+MULTI = {"kind": "merge", "method": "multi_session"}
+MERGE_BINS = 7  # 200 ms bins over the default 1.5 s window
 
 
 @pytest.fixture
@@ -108,6 +112,84 @@ def test_fake_models_train_and_a_second_queue_reuses_them(client, halves, tmp_pa
     queue(client, exp, datasets, "time-01", **FAST)
     assert drain(tmp_path) == 4
     assert sorted(p.name for p in (tmp_path / "preprocess").iterdir()) == cached
+
+
+def outputs_of(client, exp, model_id) -> list[dict]:
+    """The model's output rows as the detail panel lists them: in source order."""
+    res = client.get(f"/api/experiments/{exp}/models/{model_id}")
+    assert res.status_code == 200, res.text
+    return res.json()["outputs"]
+
+
+def test_merged_datasets_train_one_model_with_a_row_per_source(client, new_experiment, tmp_path):
+    """Both merge methods on FAKE01 (CA1 + DG) and FAKE02 (CA1): one model each, one
+    `model_outputs` row per source, and the per-source npz cache shared by both."""
+    exp = new_experiment()
+    put_pool(client, exp, [(S0, "CA1"), (S0, "DG"), (S, "CA1")], bin_size_ms=200)
+    n0, n2 = (len(fake_valid_trials(s.eid)) for s in (S0, S))
+    joined = min(n0, n2)
+
+    [pseudo] = add_dataset(client, exp, "One population", PSEUDO)
+    assert pseudo["summary"]["trials"] == joined
+    run = queue(client, exp, [pseudo["id"]], "pseudo-01", **(FAST | {"output_dimension": 3}))
+    assert drain(tmp_path) == 1
+    [m] = models_of(client, exp, run["id"])
+    assert m.status == "succeeded", m.error
+    assert m.model_path == str(tmp_path / "models" / str(m.id) / "model.pt")
+
+    rows = outputs_of(client, exp, m.id)
+    assert [(o["eid"], o["region"]) for o in rows] == [
+        (str(S0.eid), "CA1"),
+        (str(S0.eid), "DG"),
+        (str(S.eid), "CA1"),
+    ]
+    # Every source is part of the one embedding, with its own units in it.
+    assert [o["n_units"] for o in rows] == [
+        S0.regions["CA1"],
+        S0.regions["DG"],
+        S.regions["CA1"],
+    ]
+    assert {o["n_samples"] for o in rows} == {joined * MERGE_BINS}
+    assert len({o["embedding_path"] for o in rows}) == 1
+    assert np.load(rows[0]["embedding_path"]).shape == (joined * MERGE_BINS, 3)
+    [merged_file] = list((tmp_path / "merged").iterdir())
+    with np.load(merged_file, allow_pickle=False) as d:
+        assert d["X"].shape == (joined * MERGE_BINS, sum(o["n_units"] for o in rows))
+        assert d["joined_trials"].shape == (joined, 2)
+    cached = sorted(p.name for p in (tmp_path / "preprocess").iterdir())
+    assert len(cached) == 3
+
+    [multi] = add_dataset(client, exp, "Multi", MULTI)
+    beh = FAST | {"output_dimension": 3, "continuous_labels": ["time_in_trial"]}
+    run2 = queue(client, exp, [multi["id"]], "multi-01", "behaviour", **beh)
+    assert drain(tmp_path) == 1
+    [m2] = models_of(client, exp, run2["id"])
+    assert m2.status == "succeeded", m2.error
+    folder = tmp_path / "models" / str(m2.id)
+    assert m2.final_loss is not None and np.isfinite(m2.final_loss)
+
+    rows2 = outputs_of(client, exp, m2.id)
+    # One embedding per session; FAKE01's two regions share it and keep their own units.
+    assert [o["n_units"] for o in rows2] == [
+        S0.regions["CA1"],
+        S0.regions["DG"],
+        S.regions["CA1"],
+    ]
+    assert [o["n_samples"] for o in rows2] == [n0 * MERGE_BINS, n0 * MERGE_BINS, n2 * MERGE_BINS]
+    assert [o["embedding_path"] for o in rows2] == [
+        str(folder / "embedding_0.npy"),
+        str(folder / "embedding_0.npy"),
+        str(folder / "embedding_1.npy"),
+    ]
+    assert np.load(rows2[0]["embedding_path"]).shape == (n0 * MERGE_BINS, 3)
+    assert np.load(rows2[2]["embedding_path"]).shape == (n2 * MERGE_BINS, 3)
+    assert sorted(p.name for p in (tmp_path / "preprocess").iterdir()) == cached
+
+    # Both merged models are cached by their key like any other.
+    pseudo_params = FAST | {"output_dimension": 3}
+    assert queue(client, exp, [pseudo["id"]], "pseudo-02", **pseudo_params)["reused"] == 1
+    assert queue(client, exp, [multi["id"]], "multi-02", "behaviour", **beh)["reused"] == 1
+    assert drain(tmp_path) == 0
 
 
 def test_too_few_rows_fails_with_message(client, new_experiment, tmp_path):
