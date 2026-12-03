@@ -165,6 +165,20 @@ def test_merge_trains_one_model_and_cannot_sit_under_another_merge(client, exp):
     )
     assert "already merged" in op_error(moved)
 
+    # Nor can an edit put a merge that is already there below a new merge: turning a subset
+    # with a merge under it into a merge, or moving it under one.
+    [sub] = add_dataset(client, exp, "Plain", SUBSET)
+    add_dataset(client, exp, "Merged below", MULTI, sub["id"])
+    sub_url = f"{url}/{sub['id']}"
+    for body in (
+        {"name": "Plain", "op": PSEUDO},
+        {"name": "Plain", "op": SUBSET, "parent_id": merged["id"]},
+    ):
+        assert "Merged below" in op_error(client.put(sub_url, json=body))
+    data = client.get(f"/api/experiments/{exp}/data").json()
+    [plain] = [d for d in data["datasets"] if d["id"] == sub["id"]]
+    assert plain["op"]["kind"] == "subset" and plain["parent_id"] is None  # nothing was saved
+
 
 def test_edit_keeps_assignments_until_the_operation_changes(client, exp):
     put_pool(client, exp, [(S0, "CA1"), (S2, "CA1")])

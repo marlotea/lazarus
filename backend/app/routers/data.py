@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import delete, func, or_, select, tuple_
 from sqlalchemy.orm import Session
 
-from app.data.ops import Assignments, Operation, OpNotApplicable
+from app.data.ops import OPERATION, Assignments, Operation, OpNotApplicable
 from app.data.spec import ResolvedDataset
 from app.data.store import (
     TrialsNotLoaded,
@@ -147,6 +147,26 @@ def _check_op(op: Operation, parent: ResolvedDataset) -> None:
         raise _body_error(
             status.HTTP_422_UNPROCESSABLE_CONTENT, "op_not_applicable", "op", str(exc)
         ) from exc
+
+
+def _check_descendants(db: Session, experiment_id: uuid.UUID, edited: set[uuid.UUID]) -> None:
+    """422 when an edit leaves a dataset below `edited` with an operation its new parent
+    rejects (e.g. a merge that would now sit under a merge). Reads the unsaved edit."""
+    db.flush()
+    root, datasets, resolved = resolve_or_409(db, experiment_id)
+    below = _descendants(datasets, edited) - edited
+    for d in _tree_order(datasets):
+        if d.id not in below:
+            continue
+        try:
+            OPERATION.validate_python(d.op).check(_parent(root, resolved, d.parent_id))
+        except OpNotApplicable as exc:
+            raise _body_error(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                "op_not_applicable",
+                "op",
+                f"{d.name}, below this dataset, would break: {exc}",
+            ) from exc
 
 
 def _names(name: str, parts: tuple) -> list[str]:
@@ -337,6 +357,8 @@ def update_dataset(
     if split_id is not None and changed:
         db.execute(delete(TrialSplit).where(TrialSplit.split_id == split_id))
         _store_assignments(db, split_id, body.op, parent)
+    if changed:
+        _check_descendants(db, experiment_id, {d.id for d in group})
     exp.updated_at = func.now()
     db.commit()
     ids = {d.id for d in group}
