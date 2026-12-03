@@ -8,15 +8,14 @@ from app.pipeline import preprocess
 from app.pipeline.preprocess import (
     bin_average,
     bin_spikes,
-    load_group,
+    load_preprocessed,
     n_bins_per_trial,
     preprocess_hash,
     preprocess_item,
     signed_contrast,
 )
 from app.pipeline.splits import make_split
-from app.schemas.preprocess import PreprocessParams
-from app.settings import get_settings
+from app.schemas.binning import Binning
 
 
 def test_bin_spikes_hand_made_train():
@@ -98,48 +97,44 @@ def test_bin_average_and_signed_contrast():
 
 
 def test_preprocess_hash_is_stable_and_sensitive():
-    base = ("e", "CA1", ["p2", "p1"], {}, "s")
+    base = ("e", "CA1", ["p2", "p1"], {}, [3, 1, 2])
     h = preprocess_hash(*base)
-    assert h == preprocess_hash("e", "CA1", ["p1", "p2"], PreprocessParams(), "s")  # pid order
-    assert h != preprocess_hash("e", "CA1", ["p1", "p2"], {"bin_size_ms": 50}, "s")
-    assert h != preprocess_hash("e", "CA1", ["p1", "p2"], {}, "s2")
-    assert h != preprocess_hash("e", "DG", ["p1", "p2"], {}, "s")
+    same = preprocess_hash("e", "CA1", ["p1", "p2"], Binning(), [1, 2, 3])
+    assert h == same  # pid and trial order do not matter
+    assert h != preprocess_hash("e", "CA1", ["p1", "p2"], {"bin_size_ms": 50}, [1, 2, 3])
+    assert h != preprocess_hash("e", "CA1", ["p1", "p2"], {}, [1, 2])
+    assert h != preprocess_hash("e", "DG", ["p1", "p2"], {}, [1, 2, 3])
     assert len(h) == 64
 
 
-@pytest.mark.skipif(not get_settings().ibl_fake, reason="needs IBL_FAKE=1")
 def test_preprocess_fake_item_writes_and_reuses_cache(tmp_path, monkeypatch):
     s = fake_sessions()[0]  # DG is crossed by both probes of this session
-    a, b = make_split(fake_valid_trials(s.eid), seed=5)
-    params = {"bin_size_ms": 50, "window_pre_s": 0.2, "window_post_s": 0.8}
-    folder = preprocess_item(s.eid, "DG", s.region_pids["DG"], "split-1", a, b, params, tmp_path)
-    assert folder.parent == tmp_path / "preprocess"
-    assert sorted(p.name for p in folder.iterdir()) == ["A.npz", "B.npz"]
-    assert [p.name for p in folder.parent.iterdir()] == [folder.name]  # no .tmp left behind
+    a, _ = make_split(fake_valid_trials(s.eid), seed=5)
+    params = {"bin_size_ms": 50, "pre_s": 0.2, "post_s": 0.8}
+    path = preprocess_item(s.eid, "DG", s.region_pids["DG"], a[::-1], params, tmp_path)
+    assert path.parent == tmp_path / "preprocess" and path.suffix == ".npz"
+    assert [p.name for p in path.parent.iterdir()] == [path.name]  # no .tmp left behind
 
-    for group, ids in (("A", a), ("B", b)):
-        g = load_group(folder, group)
-        n_rows = len(ids) * 20
-        assert g["X"].shape == (n_rows, s.regions["DG"])  # units of both probes merged
-        assert g["X"].dtype == np.float32
-        assert g["trial_index"].tolist() == np.repeat(ids, 20).tolist()
-        assert (
-            len({(p, c) for p, c in zip(g["unit_pid"], g["unit_cluster_id"], strict=True)})
-            == s.regions["DG"]
-        )
-        assert set(g["unit_pid"]) == {str(p) for p in s.region_pids["DG"]}
-        for key in ("wheel_velocity", "signed_contrast"):
-            assert g[key].shape == (n_rows,) and g[key].dtype == np.float32
-        for key in ("choice", "feedback"):
-            assert g[key].dtype == np.int64 and set(np.unique(g[key])) <= {-1, 0, 1}
-        assert g["X"].sum() > 0
+    g = load_preprocessed(path)
+    n_rows = len(a) * 20
+    assert g["X"].shape == (n_rows, s.regions["DG"])  # units of both probes merged
+    assert g["X"].dtype == np.float32
+    assert g["trial_index"].tolist() == np.repeat(a, 20).tolist()  # stacked in trial order
+    assert (
+        len({(p, c) for p, c in zip(g["unit_pid"], g["unit_cluster_id"], strict=True)})
+        == s.regions["DG"]
+    )
+    assert set(g["unit_pid"]) == {str(p) for p in s.region_pids["DG"]}
+    for key in ("wheel_velocity", "signed_contrast"):
+        assert g[key].shape == (n_rows,) and g[key].dtype == np.float32
+    for key in ("choice", "feedback"):
+        assert g[key].dtype == np.int64 and set(np.unique(g[key])) <= {-1, 0, 1}
+    assert g["X"].sum() > 0
 
-    # Second call reuses the folder without loading anything.
+    # Second call reuses the file without loading anything.
     def boom(*args, **kwargs):
         raise AssertionError("should not reload")
 
     monkeypatch.setattr(preprocess, "load_item_units", boom)
-    again = preprocess_item(
-        s.eid, "DG", list(reversed(s.region_pids["DG"])), "split-1", a, b, params, tmp_path
-    )
-    assert again == folder
+    again = preprocess_item(s.eid, "DG", list(reversed(s.region_pids["DG"])), a, params, tmp_path)
+    assert again == path

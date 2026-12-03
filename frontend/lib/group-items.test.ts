@@ -3,7 +3,6 @@ import {
   groupCountLabel,
   groupItems,
   itemKey,
-  selectionSummary,
   type GroupableItem,
   type GroupNode,
 } from "@/lib/group-items";
@@ -120,10 +119,5 @@ describe("helpers", () => {
   it("keeps extra fields on the items", () => {
     const withSplit = ITEMS.map((i) => ({ ...i, split: { seed: 1 } }));
     expect(groupItems(withSplit, "session")[0].items[0].split).toEqual({ seed: 1 });
-  });
-
-  it("summarises a selection", () => {
-    expect(selectionSummary(ITEMS)).toBe("5 items in 3 sessions");
-    expect(selectionSummary([ITEMS[0]])).toBe("1 item in 1 session");
   });
 });

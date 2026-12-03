@@ -153,6 +153,15 @@ export function formatParam(value: unknown): string {
   return String(value);
 }
 
+/** Detail rows of stored params, titled from the schema when it has the field. */
+export function paramRows(
+  values: Record<string, unknown>,
+  schema?: JsonSchema,
+): [string, string][] {
+  const props = schema?.properties ?? {};
+  return Object.entries(values).map(([k, v]) => [props[k]?.title ?? k, formatParam(v)]);
+}
+
 export type Column = { key: string; title: string };
 
 /** Ordered union of the properties of several schemas (first appearance wins). */
@@ -184,15 +193,16 @@ function seconds(v: unknown): string {
   return Number.isInteger(n) ? n.toFixed(1) : String(n);
 }
 
-/** `20 ms bins · stimOn_times −0.5 to +1.0 s · good units only` */
-export function preprocessSummary(v: Record<string, unknown>): string {
-  const parts = [
+/** `20 ms bins · stimOn_times −0.5 to +1.0 s` */
+export function binningSummary(v: Record<string, unknown>): string {
+  return [
     `${String(v.bin_size_ms ?? "?").trim() || "?"} ms bins`,
-    `${v.align_event} −${seconds(v.window_pre_s)} to +${seconds(v.window_post_s)} s`,
-  ];
-  if (v.good_units_only) parts.push("good units only");
-  return parts.join(" · ");
+    `${v.align_event} −${seconds(v.pre_s)} to +${seconds(v.post_s)} s`,
+  ].join(" · ");
 }
+
+/** Body fields that hold an object of schema-driven fields. */
+const GROUPS = ["params", "binning"];
 
 /**
  * FastAPI error `loc` -> form field name: `["body","name"]` -> `name`,
@@ -202,11 +212,9 @@ export function preprocessSummary(v: Record<string, unknown>): string {
 export function fieldFromLoc(loc: unknown): string | null {
   if (!Array.isArray(loc) || loc[0] !== "body") return null;
   const [, section, field] = loc;
-  if (section === "name" || section === "mode") return section;
-  if ((section === "params" || section === "preprocess") && typeof field === "string") {
-    return `${section}.${field}`;
-  }
-  return null;
+  if (typeof section !== "string") return null;
+  if (!GROUPS.includes(section)) return section;
+  return typeof field === "string" ? `${section}.${field}` : null;
 }
 
 export type ApiErrorDetail = { loc?: unknown; msg?: string; type?: string };

@@ -8,8 +8,7 @@ import pytest
 from sqlalchemy import delete
 
 from app.db import SessionLocal
-from app.ibl.fake import fake_sessions
-from app.models import Experiment, ExperimentItem, Run
+from app.models import Dataset, Experiment, Model, Pool, Run, RunModel
 
 
 @pytest.fixture
@@ -34,7 +33,7 @@ def test_create_returns_201_with_defaults(client, created):
     exp = make(client, created, title="  Control 01  ")
     assert exp["title"] == "Control 01"  # surrounding whitespace is stripped
     assert exp["description"] == ""
-    assert exp["item_count"] == exp["session_count"] == exp["run_count"] == 0
+    assert exp["dataset_count"] == exp["model_count"] == 0
     created_at = datetime.fromisoformat(exp["created_at"])
     assert created_at.tzinfo is not None
     assert abs(datetime.now(created_at.tzinfo) - created_at) < timedelta(minutes=1)
@@ -62,7 +61,7 @@ def test_list_is_newest_first(client, created):
     times = [r["created_at"] for r in rows]
     assert times == sorted(times, reverse=True)
     row = next(r for r in rows if r["id"] == b["id"])
-    assert set(row) >= {"id", "title", "description", "created_at", "item_count", "run_count"}
+    assert set(row) >= {"id", "title", "description", "created_at", "dataset_count", "model_count"}
     assert row["description"] == "desc"
 
 
@@ -101,32 +100,33 @@ def test_patch_validation_and_404(client, created):
     assert missing.status_code == 404
 
 
-@pytest.mark.usefixtures("fake_catalog")
-def test_counts_items_sessions_and_runs(client, created):
+def test_counts_datasets_and_distinct_models(client, created):
     exp = make(client, created)
     exp_id = uuid.UUID(exp["id"])
-    s1, s2 = fake_sessions()[:2]
     with SessionLocal() as db:
+        assert db.get(Pool, exp_id) is not None  # every experiment has a pool
         db.add_all(
-            [
-                ExperimentItem(experiment_id=exp_id, eid=s1.eid, region="CA1"),
-                ExperimentItem(experiment_id=exp_id, eid=s1.eid, region="DG"),
-                ExperimentItem(experiment_id=exp_id, eid=s2.eid, region="CA1"),
-            ]
+            Dataset(experiment_id=exp_id, name=n, op={"kind": "subset"}) for n in ("D1", "D2")
         )
-        db.add(
-            Run(
-                workspace_id=client.app.state.workspace_id,
-                experiment_id=exp_id,
-                name="time-01",
-                mode="time",
-                params={},
-                preprocess={},
-                inputs=[],
-            )
+        model = Model(
+            workspace_id=client.app.state.workspace_id,
+            key=uuid.uuid4().hex,
+            mode="time",
+            params={},
+            dataset_snapshot={},
         )
+        runs = [Run(experiment_id=exp_id, name=n) for n in ("time-01", "time-02")]
+        db.add_all([model, *runs])
+        db.flush()
+        db.add_all(RunModel(run_id=r.id, model_id=model.id, reused=False) for r in runs)
         db.commit()
-    one = client.get(f"/api/experiments/{exp_id}").json()
-    assert (one["item_count"], one["session_count"], one["run_count"]) == (3, 2, 1)
-    row = next(r for r in client.get("/api/experiments").json() if r["id"] == exp["id"])
-    assert (row["item_count"], row["session_count"], row["run_count"]) == (3, 2, 1)
+    try:
+        one = client.get(f"/api/experiments/{exp_id}").json()
+        assert (one["dataset_count"], one["model_count"]) == (2, 1)
+        row = next(r for r in client.get("/api/experiments").json() if r["id"] == exp["id"])
+        assert (row["dataset_count"], row["model_count"]) == (2, 1)
+    finally:
+        with SessionLocal() as db:
+            db.execute(delete(Experiment).where(Experiment.id == exp_id))
+            db.execute(delete(Model).where(Model.id == model.id))
+            db.commit()

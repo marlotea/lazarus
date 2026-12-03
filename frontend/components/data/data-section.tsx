@@ -1,67 +1,25 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { Pencil, Plus } from "lucide-react";
+import { CornerDownRight, Pencil, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { DeleteMenu } from "@/components/delete-menu";
 import { ErrorState } from "@/components/error-state";
+import { useActivePanel } from "@/components/panel";
 import { SectionHeading } from "@/components/section-heading";
-import {
-  GroupByToggle,
-  GroupedTree,
-  OPEN_GROUPS_BELOW,
-  RegionChip,
-} from "@/components/data/grouped-tree";
-import { SelectionEditor } from "@/components/data/selection-editor";
-import { SplitBadge } from "@/components/data/split-badge";
-import { api, queryKeys, type ExperimentItem } from "@/lib/api";
-import { groupItems, itemKey, type GroupBy, type GroupNode } from "@/lib/group-items";
+import { api, type Dataset, type ExperimentData } from "@/lib/api";
+import { countBelow, sizeLine, treeRows } from "@/lib/datasets";
+import { describeOp, opLabel, splitBase } from "@/lib/ops";
+import { setPanel } from "@/lib/panel";
+import { useExperimentData, useRefreshExperiment } from "@/lib/queries";
+import { binningSummary } from "@/lib/schema-form";
+import { cn } from "@/lib/utils";
 
 const CARD = "rounded-lg border border-zinc-200 bg-white";
 
-/** Section 1 of the experiment page: the selected items, grouped, with each session's split. */
+/** Section 1 of the experiment page: the pool, then the dataset tree under it. */
 export function DataSection({ experimentId }: { experimentId: string }) {
-  const [by, setBy] = useState<GroupBy>("subject");
-  const [editorOpen, setEditorOpen] = useState(false);
-  const { data: items, isPending, isError, error, refetch, isFetching } = useQuery({
-    queryKey: queryKeys.items(experimentId),
-    queryFn: () => api.experiments.items(experimentId),
-  });
-  const nodes = useMemo(() => groupItems(items ?? [], by), [items, by]);
-  const open = nodes.length < OPEN_GROUPS_BELOW;
-
-  const badge = (item: ExperimentItem) => (
-    <SplitBadge experimentId={experimentId} eid={item.eid} split={item.split} />
-  );
-
-  function leaves(node: GroupNode<ExperimentItem>) {
-    if (node.kind === "region") {
-      // Region -> sessions: one row per session that has this region.
-      return (
-        <ul className="grid gap-0.5 pb-1" role="list">
-          {node.items.map((i) => (
-            <li key={itemKey(i)} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-0.5">
-              <span className="font-medium">{i.subject}</span>
-              <span className="font-mono text-xs text-zinc-500">{i.session_date}</span>
-              <span className="text-zinc-500">{i.lab}</span>
-              <span className="font-mono text-xs text-zinc-500">{i.n_good_units} units</span>
-              <span className="ml-auto">{badge(i)}</span>
-            </li>
-          ))}
-        </ul>
-      );
-    }
-    return (
-      <div className="flex flex-wrap gap-1.5 pt-0.5 pb-2">
-        {node.items.map((i) => (
-          <RegionChip key={itemKey(i)} region={i.region} units={i.n_good_units} />
-        ))}
-      </div>
-    );
-  }
-
-  const hasItems = !!items && items.length > 0;
+  const { data, isPending, isError, error, refetch, isFetching } = useExperimentData(experimentId);
 
   return (
     <section aria-labelledby="data-heading" className="mb-8">
@@ -69,64 +27,174 @@ export function DataSection({ experimentId }: { experimentId: string }) {
         n={1}
         id="data-heading"
         action={
-          hasItems && (
-            <Button variant="outline" onClick={() => setEditorOpen(true)}>
-              <Pencil aria-hidden />
-              Edit selection
+          !!data?.pool.sources.length && (
+            <Button variant="outline" onClick={() => setPanel({ kind: "new-dataset" })}>
+              <Plus aria-hidden />
+              New dataset
             </Button>
           )
         }
       >
         Data
       </SectionHeading>
-
-      <div className={CARD}>
+      <div className={CARD} data-testid="data-card">
         {isPending ? (
-          <div className="grid gap-3 px-5 py-4" aria-busy="true" aria-label="Loading data">
-            <Skeleton className="h-7 w-64" />
+          <div className="grid gap-3 px-5 py-4" aria-busy="true" aria-label="Loading">
+            <Skeleton className="h-6 w-64" />
             <Skeleton className="h-5 w-1/2" />
             <Skeleton className="h-5 w-1/3" />
           </div>
         ) : isError ? (
           <ErrorState
-            title="Could not load the selected data"
+            title="Could not load the data"
             error={error}
             onRetry={() => void refetch()}
             retrying={isFetching}
           />
-        ) : !hasItems ? (
-          <div className="px-5 py-10 text-center">
-            <p className="font-medium">No data selected yet</p>
-            <p className="mt-1 text-zinc-500">Pick IBL sessions and brain regions to train on.</p>
-            <Button className="mt-4" onClick={() => setEditorOpen(true)}>
-              <Plus aria-hidden />
-              Select data
-            </Button>
-          </div>
         ) : (
-          <>
-            <div className="border-b border-zinc-200 px-5 py-3">
-              <GroupByToggle value={by} onChange={setBy} />
-            </div>
-            <div className="px-5 py-3" data-testid="data-tree">
-              <GroupedTree
-                key={by}
-                nodes={nodes}
-                defaultOpen={() => open}
-                renderLeaves={leaves}
-                renderEnd={(node) => node.kind === "session" && badge(node.items[0])}
-              />
-            </div>
-          </>
+          <Tree experimentId={experimentId} data={data} />
         )}
       </div>
-
-      <SelectionEditor
-        experimentId={experimentId}
-        open={editorOpen}
-        onOpenChange={setEditorOpen}
-        selected={items ?? []}
-      />
     </section>
+  );
+}
+
+function Tree({ experimentId, data }: { experimentId: string; data: ExperimentData }) {
+  const panel = useActivePanel();
+  const { pool, datasets } = data;
+  const open = panel?.kind === "dataset" ? panel.id : null;
+  const openGroup = datasets.find((d) => d.id === open)?.split_id;
+
+  return (
+    <>
+      <div
+        className={cn(
+          "flex flex-wrap items-center gap-x-3 gap-y-1 py-3 pr-3 pl-5",
+          panel?.kind === "pool" && "bg-blue-50",
+        )}
+        data-testid="pool"
+      >
+        <div className="grid min-w-0 gap-0.5">
+          <span className="font-semibold">Pool</span>
+          <span className="text-[13px] text-zinc-600" data-testid="pool-size">
+            {pool.sources.length ? sizeLine(pool.summary) : "No sessions yet"}
+          </span>
+          <span className="font-mono text-xs text-zinc-500">{binningSummary(pool.binning)}</span>
+        </div>
+        <Button
+          className="ml-auto"
+          variant={pool.sources.length ? "outline" : "default"}
+          size="sm"
+          onClick={() => setPanel({ kind: "pool" })}
+        >
+          <Pencil aria-hidden />
+          Edit pool
+        </Button>
+      </div>
+
+      {!pool.sources.length ? (
+        <p className="border-t border-zinc-200 px-5 py-6 text-center text-zinc-500">
+          The pool holds every session and region the experiment uses. Datasets cut it down and
+          split it into A and B.
+        </p>
+      ) : !datasets.length ? (
+        <div className="border-t border-zinc-200 px-5 py-6 text-center">
+          <p className="text-zinc-500">No datasets yet. A dataset is a subset or a split.</p>
+          <Button className="mt-3" onClick={() => setPanel({ kind: "new-dataset" })}>
+            <Plus aria-hidden />
+            New dataset
+          </Button>
+        </div>
+      ) : (
+        <ul role="list" className="border-t border-zinc-200" data-testid="dataset-tree">
+          {treeRows(datasets).map(({ dataset, depth }) => (
+            <DatasetRow
+              key={dataset.id}
+              experimentId={experimentId}
+              dataset={dataset}
+              depth={depth}
+              below={countBelow(datasets, dataset)}
+              active={dataset.id === open || (!!openGroup && dataset.split_id === openGroup)}
+            />
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
+function DatasetRow({
+  experimentId,
+  dataset: d,
+  depth,
+  below,
+  active,
+}: {
+  experimentId: string;
+  dataset: Dataset;
+  depth: number;
+  below: number;
+  active: boolean;
+}) {
+  const refresh = useRefreshExperiment(experimentId);
+  const name = d.split_id ? splitBase(d.name) : d.name;
+  return (
+    <li
+      className={cn(
+        "flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-zinc-100 py-2 pr-3",
+        "last:border-b-0",
+        active && "bg-blue-50",
+      )}
+      style={{ paddingLeft: 20 + depth * 20 }}
+      data-testid="dataset-row"
+      data-dataset={d.name}
+    >
+      <CornerDownRight className="size-3.5 shrink-0 text-zinc-400" aria-hidden />
+      <button
+        type="button"
+        className="min-w-0 truncate rounded-sm text-left font-medium outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
+        onClick={() => setPanel({ kind: "dataset", id: d.id })}
+        aria-label={`Edit ${d.name}`}
+      >
+        {d.name}
+      </button>
+      <span
+        className="inline-flex h-6 max-w-full items-center truncate rounded-full border border-zinc-200 bg-zinc-50 px-2.5 text-xs text-zinc-700"
+        data-testid="op-chip"
+        title={describeOp(d.op)}
+      >
+        {opLabel(d.op)} · {describeOp(d.op)}
+      </span>
+      <span className="text-[13px] text-zinc-500" data-testid="dataset-size">
+        {sizeLine(d.summary)}
+      </span>
+      <div className="ml-auto flex items-center gap-1">
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={`New dataset under ${d.name}`}
+          title="New dataset under this one"
+          onClick={() => setPanel({ kind: "new-dataset", parentId: d.id })}
+        >
+          <Plus aria-hidden />
+        </Button>
+        <DeleteMenu
+          name={d.name}
+          title="Delete dataset"
+          description={
+            <>
+              Delete {d.split_id ? `both halves of ${name}` : d.name}
+              {below > 0 && ` and the ${below === 1 ? "dataset" : `${below} datasets`} under it`}?
+              Models already trained stay, and their runs still list them.
+            </>
+          }
+          remove={() => api.experiments.deleteDataset(experimentId, d.id)}
+          onDeleted={() => {
+            if (active) setPanel(null);
+            return refresh();
+          }}
+        />
+      </div>
+    </li>
   );
 }

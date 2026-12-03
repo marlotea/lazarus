@@ -6,7 +6,7 @@ import {
   formatParam,
   initialValue,
   nextRunName,
-  preprocessSummary,
+  binningSummary,
   schemaColumns,
   toSubmitObject,
   validateValue,
@@ -125,18 +125,12 @@ describe("nextRunName", () => {
   });
 });
 
-describe("preprocessSummary", () => {
-  it("describes the preprocessing in one line", () => {
-    const v = {
-      bin_size_ms: "20",
-      align_event: "stimOn_times",
-      window_pre_s: "0.5",
-      window_post_s: "1",
-      good_units_only: true,
-    };
-    expect(preprocessSummary(v)).toBe("20 ms bins · stimOn_times −0.5 to +1.0 s · good units only");
-    expect(preprocessSummary({ ...v, window_pre_s: "0.25", good_units_only: false })).toBe(
-      "20 ms bins · stimOn_times −0.25 to +1.0 s",
+describe("binningSummary", () => {
+  it("describes the binning in one line", () => {
+    const v = { bin_size_ms: "20", align_event: "stimOn_times", pre_s: "0.5", post_s: 1 };
+    expect(binningSummary(v)).toBe("20 ms bins · stimOn_times −0.5 to +1.0 s");
+    expect(binningSummary({ ...v, pre_s: "0.25", bin_size_ms: " " })).toBe(
+      "? ms bins · stimOn_times −0.25 to +1.0 s",
     );
   });
 });
@@ -144,11 +138,12 @@ describe("preprocessSummary", () => {
 describe("fieldFromLoc / errorDetails", () => {
   it("maps FastAPI error locations onto form fields", () => {
     expect(fieldFromLoc(["body", "name"])).toBe("name");
+    expect(fieldFromLoc(["body", "dataset_ids", 0])).toBe("dataset_ids");
     expect(fieldFromLoc(["body", "params", "output_dimension"])).toBe("params.output_dimension");
     expect(fieldFromLoc(["body", "params", "continuous_labels", 0])).toBe(
       "params.continuous_labels",
     );
-    expect(fieldFromLoc(["body", "preprocess", "bin_size_ms"])).toBe("preprocess.bin_size_ms");
+    expect(fieldFromLoc(["body", "binning", "bin_size_ms"])).toBe("binning.bin_size_ms");
     expect(fieldFromLoc(["body"])).toBeNull();
     expect(fieldFromLoc(["body", "params"])).toBeNull();
     expect(fieldFromLoc(["path", "experiment_id"])).toBeNull();

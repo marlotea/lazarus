@@ -9,13 +9,11 @@ from sqlalchemy import func, select, text
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 
 from app.db import SessionLocal
-from app.deps import WORKSPACE_NAME, get_workspace_id, load_workspace_id
+from app.deps import WORKSPACE_NAME, load_workspace_id
 from app.models import WorkerHeartbeat
-from app.routers import catalog, experiments, runs
+from app.routers import catalog, comparisons, data, experiments, runs
 from app.schemas.health import HealthResponse
 from app.settings import get_settings
-
-__all__ = ["WORKSPACE_NAME", "app", "get_workspace_id"]
 
 log = logging.getLogger(__name__)
 
@@ -65,6 +63,8 @@ def db_error(request: Request, exc: SQLAlchemyError) -> JSONResponse:
 
 
 app.include_router(experiments.router)
+app.include_router(data.router)
+app.include_router(comparisons.router)
 app.include_router(catalog.router)
 app.include_router(runs.router)
 

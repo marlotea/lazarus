@@ -1,7 +1,7 @@
 import uuid
 from datetime import date
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class CatalogItem(BaseModel):
@@ -18,3 +18,10 @@ class CatalogItem(BaseModel):
 class CatalogRegion(BaseModel):
     region: str
     n_sessions: int
+
+
+class ItemRef(BaseModel):
+    """One catalog item: a Beryl region in one IBL session."""
+
+    eid: uuid.UUID
+    region: str = Field(min_length=1)

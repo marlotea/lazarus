@@ -86,9 +86,9 @@ def fake_catalog() -> Catalog:
     return sessions, regions
 
 
-# Column names of the brainwidemap tables (brainwidemap @ 705b7cb, freeze 2023_12_bwm_release),
-# checked against the real tables in M7. The full column lists are printed on every real run;
-# a missing column stops the sync with the actual column list.
+# Column names of the brainwidemap tables (brainwidemap @ 705b7cb, freeze 2023_12_bwm_release).
+# The full column lists are printed on every real run; a missing column stops the sync with the
+# actual column list.
 #   bwm_query: pid, eid, probe_name, session_number, date, subject, lab (one row per probe)
 #   bwm_units: Beryl, eid, pid, cluster_id, label, acronym, atlas_id, uuids, ... (one row per
 #              good unit; already filtered to label >= 1 and BWM region/session criteria)
@@ -155,13 +155,10 @@ def real_catalog() -> Catalog:
     from app.ibl.one_client import get_one
 
     one = get_one()
-    # 1. Every BWM session and probe.
     bwm_df = bwm_query(one)
-    # 2. The good units used in the BWM paper, with eid, pid and Beryl region.
     unit_df = bwm_units(one)
     print(f"bwm_query columns: {list(bwm_df.columns)}")
     print(f"bwm_units columns: {list(unit_df.columns)}")
-    # 3. Group units by (eid, Beryl region).
     return catalog_from_tables(bwm_df, unit_df)
 
 
@@ -171,7 +168,7 @@ def real_catalog() -> Catalog:
 def upsert_catalog(
     db: Session, sessions: Sequence[CatalogSession], regions: Sequence[CatalogRegion]
 ):
-    """4. Upsert both tables. Leaves `n_trials` untouched (null for new sessions)."""
+    """Upsert both tables. Leaves `n_trials` untouched (null for new sessions)."""
     if sessions:
         stmt = insert(IblSession).values(
             [
