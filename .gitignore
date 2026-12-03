@@ -26,4 +26,9 @@ results/
 
 # OS / tools
 .DS_Store
-.claude/
+.claude/*
+!.claude/settings.json
+!.claude/skills/
+
+# code-review-graph database (rebuilt locally by `make graph`)
+.code-review-graph/

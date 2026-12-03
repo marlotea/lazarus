@@ -183,6 +183,22 @@ IBL_FAKE=0 make worker
   at some point; register your own account on openalyx if it stops working. It also prints
   `ALFWarning`s about multiple dataset revisions (it picks the latest; harmless).
 
+## Code graph for coding agents
+
+[code-review-graph](https://github.com/tirth8205/code-review-graph) keeps a local graph of the
+code (functions, classes, imports, calls, tests) in `.code-review-graph/graph.db`, which git
+ignores, and serves it to Claude Code as an MCP server (`.mcp.json`). Set it up once per clone:
+
+```sh
+make graph   # installs code-review-graph 2.4.0, points git at .githooks, builds the graph
+```
+
+Restart Claude Code afterwards and approve the `code-review-graph` server. `CLAUDE.md` tells
+agents to use the graph first. The hooks in `.claude/settings.json` update it at session start,
+after each Edit or Write, and at the end of each turn; the git hooks in `.githooks/` update it
+after commits, checkouts, merges and rebases. Without the tool installed, all of them do
+nothing.
+
 ## Other commands
 
 | Command | Does |
