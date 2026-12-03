@@ -2,12 +2,13 @@
 
 Track Experiments and the CEBRA models trained on them. An experiment's **pool** holds the IBL
 session × brain-region items it uses and the binning defaults. **Datasets** form a tree under
-the pool: each is a parent plus one operation, a **subset** (keep some sources) or a **split**
-into exactly A and B (each session's trials at random, or by subject, session or region). A
-**comparison** is dataset A vs dataset B. A **run** queues one CEBRA config over several
-datasets; it trains one **model** per source of each dataset, and a model whose dataset and
-config were trained before (in any experiment) is reused instead of trained again. v1 is
-described in [`docs/v1-data-design.md`](docs/v1-data-design.md), v0 in
+the pool: each is a parent plus one operation, a **subset** (keep some sources), a **merge**
+(train its sources as one model, as a pseudo-population or with CEBRA multi-session) or a
+**split** into exactly A and B (each session's trials at random, or by subject, session or
+region). A **comparison** is dataset A vs dataset B. A **run** queues one CEBRA config over
+several datasets; it trains one **model** per source of each dataset (one per merged dataset),
+and a model whose dataset and config were trained before (in any experiment) is reused instead
+of trained again. v1 is described in [`docs/v1-data-design.md`](docs/v1-data-design.md), v0 in
 [`docs/v0-build-plan.md`](docs/v0-build-plan.md).
 
 | Folder | What |
@@ -215,9 +216,11 @@ IBL_FAKE=0 make worker
   combination, so the API rejects it.
 - A model needs at least `batch_size` rows (time bins; 75 per trial with the default window);
   otherwise it fails with a message.
-- No merge yet: every source of a dataset trains its own model. The `binning` operation and
-  comparison phases come in phase 2 (see `docs/v1-data-design.md`); until then the pool's
-  binning applies to every dataset.
+- A merged dataset limits its labels, checked at queue time: a pseudo-population of more than
+  one session can only use `time_in_trial`, and multi-session needs Behaviour mode and at least
+  two sessions (see `docs/v1-data-design.md`).
+- The `binning` operation and comparison phases come in phase 2 (see
+  `docs/v1-data-design.md`); until then the pool's binning applies to every dataset.
 - Trial splits are a plain seeded random split of the valid trials (not stratified by choice or
   contrast). A trial is valid when its stimulus, first-movement and feedback times all exist.
 - Models cannot be cancelled, and the app has no results view yet: read the outputs from
