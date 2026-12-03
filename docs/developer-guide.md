@@ -93,9 +93,9 @@ instead.
 Check the setup with `make test` (backend `pytest` + frontend `vitest`). The backend tests run
 on their own database, `postgres_test` on the same local server, which `make test` recreates
 from the migrations first (`make test-db` does only that step). They never read or write the
-dev database; set `TEST_DATABASE_URL` to use another one (its name must end in `_test`). Most
-API and worker tests need `IBL_FAKE=1` and are **skipped** (not failed) without it, so a green
-`make test` with `IBL_FAKE=0` in `backend/.env` tested much less.
+dev database; set `TEST_DATABASE_URL` to use another one (its name must end in `_test`). The suite
+always runs on the fake IBL data (`tests/conftest.py` sets `IBL_FAKE=1`), whatever
+`backend/.env` says.
 
 ## Running
 
@@ -199,7 +199,7 @@ IBL_FAKE=0 make api
 IBL_FAKE=0 make worker
 ```
 
-(Or set `IBL_FAKE=0` in `backend/.env`; then `make test` also needs `IBL_FAKE=1 make test`.)
+(Or set `IBL_FAKE=0` in `backend/.env`; `make test` still runs on fake data.)
 
 - The two eids above are good first sessions for CA1: PL015 2022-02-21 (62 CA1 units, one
   probe, 627 valid trials) and KS096 2022-06-20 (39 CA1 units, one probe, 701 valid trials).
