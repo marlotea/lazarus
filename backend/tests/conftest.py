@@ -6,6 +6,9 @@ from tests.testdb import test_database_url
 
 # Before anything imports app.db, whose engine reads DATABASE_URL once.
 os.environ["DATABASE_URL"] = test_database_url()
+# The suite runs on the fake IBL data whatever backend/.env says (an environment variable wins
+# over .env); without it the API and worker tests would skip, not fail.
+os.environ["IBL_FAKE"] = "1"
 
 from collections.abc import Iterator  # noqa: E402
 

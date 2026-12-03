@@ -8,12 +8,10 @@ from sqlalchemy import select
 from app.db import SessionLocal
 from app.ibl.fake import fake_sessions, fake_valid_trials
 from app.models import Split, TrialSplit
-from app.settings import get_settings
 from tests.helpers import SUBSET, add_dataset, put_pool
 
 pytestmark = [
     pytest.mark.usefixtures("fake_catalog"),
-    pytest.mark.skipif(not get_settings().ibl_fake, reason="needs IBL_FAKE=1"),
 ]
 
 S0, S1, S2 = fake_sessions()[:3]  # FAKE01 CA1/DG/LP, FAKE01 CA1/VISp, FAKE02 CA1/DG/PO

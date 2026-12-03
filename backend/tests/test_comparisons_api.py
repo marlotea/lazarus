@@ -3,12 +3,10 @@
 import pytest
 
 from app.ibl.fake import fake_sessions
-from app.settings import get_settings
 from tests.helpers import SUBSET, add_dataset, put_pool
 
 pytestmark = [
     pytest.mark.usefixtures("fake_catalog"),
-    pytest.mark.skipif(not get_settings().ibl_fake, reason="needs IBL_FAKE=1"),
 ]
 
 S0, S1 = fake_sessions()[:2]

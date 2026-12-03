@@ -10,12 +10,10 @@ from app.db import SessionLocal
 from app.ibl.fake import fake_sessions
 from app.models import Model
 from app.routers.runs import run_status
-from app.settings import get_settings
 from tests.helpers import SUBSET, add_dataset, put_pool, queue
 
 pytestmark = [
     pytest.mark.usefixtures("fake_catalog"),
-    pytest.mark.skipif(not get_settings().ibl_fake, reason="needs IBL_FAKE=1"),
 ]
 
 S0, S1 = fake_sessions()[:2]  # FAKE01 CA1/DG/LP, FAKE01 CA1/VISp

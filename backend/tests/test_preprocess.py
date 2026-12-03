@@ -16,7 +16,6 @@ from app.pipeline.preprocess import (
 )
 from app.pipeline.splits import make_split
 from app.schemas.binning import Binning
-from app.settings import get_settings
 
 
 def test_bin_spikes_hand_made_train():
@@ -108,7 +107,6 @@ def test_preprocess_hash_is_stable_and_sensitive():
     assert len(h) == 64
 
 
-@pytest.mark.skipif(not get_settings().ibl_fake, reason="needs IBL_FAKE=1")
 def test_preprocess_fake_item_writes_and_reuses_cache(tmp_path, monkeypatch):
     s = fake_sessions()[0]  # DG is crossed by both probes of this session
     a, _ = make_split(fake_valid_trials(s.eid), seed=5)

@@ -12,12 +12,10 @@ from app import worker
 from app.db import SessionLocal
 from app.ibl.fake import fake_sessions, fake_valid_trials
 from app.models import Model, ModelOutput
-from app.settings import get_settings
 from tests.helpers import add_dataset, put_pool, queue
 
 pytestmark = [
     pytest.mark.usefixtures("fake_catalog"),
-    pytest.mark.skipif(not get_settings().ibl_fake, reason="needs IBL_FAKE=1"),
 ]
 
 S = fake_sessions()[2]  # FAKE02: CA1 37, DG 29, PO 18 units
