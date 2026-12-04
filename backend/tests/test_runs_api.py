@@ -193,6 +193,23 @@ def test_run_and_model_detail(client, setup, new_experiment):
     assert client.get(f"/api/experiments/{exp}/runs/{uuid.uuid4()}").status_code == 404
 
 
+def test_a_run_queues_several_seeds(client, setup):
+    """Seeds run from the config's seed up: one model each, in dataset, unit, seed order. Half A
+    of CA1 has two sources (S0 and S1), so two units."""
+    exp, d = setup
+    body = {"mode": "time", "dataset_ids": [d["a"]], "params": FAST | {"seed": 4}, "n_seeds": 3}
+    planned = client.post(f"/api/experiments/{exp}/runs/plan", json=body).json()
+    assert [m["seed"] for m in planned["models"]] == [4, 5, 6, 4, 5, 6] and planned["new"] == 6
+    res = client.post(f"/api/experiments/{exp}/runs", json=body | {"name": "seeds"})
+    assert res.status_code == 201 and res.json()["progress"]["total"] == 6
+    models = client.get(f"/api/experiments/{exp}/models").json()
+    assert sorted(m["params"]["seed"] for m in models) == [4, 4, 5, 5, 6, 6]
+
+    top = body | {"params": FAST | {"seed": 2**32 - 1}, "n_seeds": 2}
+    res = client.post(f"/api/experiments/{exp}/runs/plan", json=top)
+    assert res.status_code == 422 and res.json()["detail"][0]["loc"] == ["body", "n_seeds"]
+
+
 def test_a_failed_model_trains_again(client, setup):
     exp, d = setup
     run = queue(client, exp, [d["a"]], **FAST)

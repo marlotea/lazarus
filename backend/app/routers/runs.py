@@ -78,8 +78,8 @@ def _json_safe(ctx: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _validate_params(model: type[M], data: dict[str, Any]) -> M:
-    """Errors get `loc = ["body", "params", *field_loc]`; a model-level error that names a
+def validate_params(model: type[M], data: dict[str, Any], field: str = "params") -> M:
+    """Errors get `loc = ["body", field, *field_loc]`; a model-level error that names a
     field in `ctx.field` is attached to that field."""
     try:
         return model.model_validate(data)
@@ -92,7 +92,7 @@ def _validate_params(model: type[M], data: dict[str, Any]) -> M:
                 loc = (ctx["field"],)
             out = {
                 "type": err["type"],
-                "loc": ["body", "params", *loc],
+                "loc": ["body", field, *loc],
                 "msg": err["msg"],
                 "input": err.get("input"),
             }
@@ -123,12 +123,16 @@ def run_status(statuses: Iterable[str]) -> tuple[Status, RunProgress]:
 class _Entry:
     dataset_id: uuid.UUID
     unit: ResolvedDataset
+    params: dict[str, Any]  # with this entry's seed
     key: str
+
+    @property
+    def seed(self) -> int:
+        return self.params["seed"]
 
 
 @dataclass(frozen=True)
 class _Plan:
-    params: dict[str, Any]
     entries: list[_Entry]
     existing: dict[str, Model]
 
@@ -153,9 +157,23 @@ def _require_trainable(unit: ResolvedDataset, mode: str, params: CebraParams) ->
     raise _body_error(status.HTTP_422_UNPROCESSABLE_CONTENT, "untrainable", loc, problem.message)
 
 
-def _plan(db: Session, workspace_id: uuid.UUID, experiment_id: uuid.UUID, body: TrainRequest):
-    validated = _validate_params(PARAMS_BY_MODE[body.mode], body.params)
+SEED_MAX = 2**32 - 1
+
+
+def _plan(
+    db: Session, workspace_id: uuid.UUID, experiment_id: uuid.UUID, body: TrainRequest
+) -> _Plan:
+    """One entry per dataset, training unit and seed, in that order."""
+    validated = validate_params(PARAMS_BY_MODE[body.mode], body.params)
     params = validated.model_dump(mode="json")
+    if validated.seed + body.n_seeds - 1 > SEED_MAX:
+        raise _body_error(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "seed_range",
+            ["body", "n_seeds"],
+            f"Seeds run from the config's seed up to at most {SEED_MAX}",
+        )
+    seeded = [params | {"seed": validated.seed + i} for i in range(body.n_seeds)]
     _, _, resolved = resolve_or_409(db, experiment_id)
     wanted = list(dict.fromkeys(body.dataset_ids))
     unknown = [str(d) for d in wanted if d not in resolved]
@@ -167,9 +185,10 @@ def _plan(db: Session, workspace_id: uuid.UUID, experiment_id: uuid.UUID, body: 
             f"Not datasets of this experiment: {', '.join(unknown)}",
         )
     entries = [
-        _Entry(d, unit, model_key(unit, body.mode, params))
+        _Entry(d, unit, p, model_key(unit, body.mode, p))
         for d in wanted
         for unit in resolved[d].training_units()
+        for p in seeded
     ]
     if not entries:
         raise _body_error(
@@ -188,7 +207,7 @@ def _plan(db: Session, workspace_id: uuid.UUID, experiment_id: uuid.UUID, body: 
             )
         )
     }
-    return _Plan(params, entries, existing)
+    return _Plan(entries, existing)
 
 
 @router.post("/api/experiments/{experiment_id}/runs/plan", response_model=RunPlan)
@@ -202,6 +221,7 @@ def plan_run(
     models = [
         PlannedModel(
             dataset_id=e.dataset_id,
+            seed=e.seed,
             key=e.key,
             sources=sources_of(e.unit),
             model_id=plan.existing[e.key].id if e.key in plan.existing else None,
@@ -231,7 +251,7 @@ def _queue_model(db: Session, workspace_id: uuid.UUID, mode: str, plan: _Plan, e
             workspace_id=workspace_id,
             key=e.key,
             mode=mode,
-            params=plan.params,
+            params=e.params,
             dataset_snapshot=e.unit.model_dump(mode="json"),
             status="queued",
         )
@@ -245,6 +265,39 @@ def _queue_model(db: Session, workspace_id: uuid.UUID, mode: str, plan: _Plan, e
     return db.scalar(
         select(Model.id).where(Model.workspace_id == workspace_id, Model.key == e.key)
     ), True
+
+
+def run_name_taken(db: Session, experiment_id: uuid.UUID, name: str) -> bool:
+    return bool(
+        db.scalar(
+            select(func.count()).where(RunRow.experiment_id == experiment_id, RunRow.name == name)
+        )
+    )
+
+
+def insert_run(
+    db: Session,
+    workspace_id: uuid.UUID,
+    experiment_id: uuid.UUID,
+    name: str,
+    mode: str,
+    plan: _Plan,
+) -> tuple[RunRow, list[uuid.UUID]]:
+    """The run and one `run_models` row per entry of the plan, queueing the models the
+    workspace lacks; returns the run and each entry's model id. Not committed."""
+    run = RunRow(experiment_id=experiment_id, name=name)
+    db.add(run)
+    db.flush()
+    ids: dict[str, uuid.UUID] = {}
+    for e in plan.entries:
+        if e.key in ids:
+            model_id, reused = ids[e.key], True
+        else:
+            model_id, reused = _queue_model(db, workspace_id, mode, plan, e)
+            ids[e.key] = model_id
+        db.add(RunModel(run_id=run.id, model_id=model_id, dataset_id=e.dataset_id, reused=reused))
+    db.flush()
+    return run, [ids[e.key] for e in plan.entries]
 
 
 @router.post(
@@ -263,26 +316,12 @@ def create_run(
     and one `run_models` row per model, creating the models the workspace does not have."""
     # Lock the experiment so its datasets cannot change while the snapshots are taken.
     _require_experiment(db, workspace_id, experiment_id, lock=True)
-    taken = db.scalar(
-        select(func.count()).where(RunRow.experiment_id == experiment_id, RunRow.name == body.name)
-    )
-    if taken:
+    if run_name_taken(db, experiment_id, body.name):
         raise _body_error(
             status.HTTP_409_CONFLICT, "duplicate_name", ["body", "name"], DUPLICATE_NAME
         )
     plan = _plan(db, workspace_id, experiment_id, body)
-
-    run = RunRow(experiment_id=experiment_id, name=body.name)
-    db.add(run)
-    db.flush()
-    ids: dict[str, uuid.UUID] = {}
-    for e in plan.entries:
-        if e.key in ids:
-            model_id, reused = ids[e.key], True
-        else:
-            model_id, reused = _queue_model(db, workspace_id, body.mode, plan, e)
-            ids[e.key] = model_id
-        db.add(RunModel(run_id=run.id, model_id=model_id, dataset_id=e.dataset_id, reused=reused))
+    run, _ = insert_run(db, workspace_id, experiment_id, body.name, body.mode, plan)
     try:
         db.commit()
     except IntegrityError as exc:  # a concurrent request took the name

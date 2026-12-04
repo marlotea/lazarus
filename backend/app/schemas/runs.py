@@ -21,6 +21,8 @@ class TrainRequest(BaseModel):
     mode: Mode
     dataset_ids: list[uuid.UUID] = Field(min_length=1)
     params: dict[str, Any] = Field(default_factory=dict)
+    # Seeds params.seed, params.seed + 1, ...: one model each, for comparing seeds.
+    n_seeds: int = Field(1, ge=1, le=20)
 
 
 class RunCreate(TrainRequest):
@@ -29,6 +31,7 @@ class RunCreate(TrainRequest):
 
 class PlannedModel(BaseModel):
     dataset_id: uuid.UUID
+    seed: int
     key: str
     sources: list[SourceInfo]  # one, or every source of a merged dataset
     model_id: uuid.UUID | None  # set when a model with this key exists
