@@ -18,6 +18,9 @@ remembers what each model was trained on and never trains the same thing twice.
 - **Train** CEBRA models (time, behaviour or hybrid mode) on any datasets, and watch them go
   from queued to running to done.
 - **Look up** any model: what data it saw, its settings, its loss and where its files are.
+- **Analyse** trained models: pick models for A and B (several seeds each) and measure how far
+  apart their embeddings are against how far seeds of the same data land, with a permutation
+  test.
 
 It runs on synthetic data out of the box, so you can try it without downloading anything.
 Real IBL data works too; see the developer guide.

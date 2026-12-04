@@ -19,7 +19,7 @@ of trained again. v1 is described in [`v1-data-design.md`](v1-data-design.md), v
 | --- | --- |
 | `frontend/` | Next.js (App Router, TypeScript, Tailwind, shadcn/ui), talks only to the API |
 | `backend/` | FastAPI app and the CEBRA worker, managed by uv |
-| `supabase/` | Local Supabase config, SQL migrations (`0001` to `0003`) and seed |
+| `supabase/` | Local Supabase config, SQL migrations (`0001` to `0004`) and seed |
 | `docs/` | This guide and the v0 and v1 design documents |
 | `development/` | Standalone research scripts (its own uv project, see `development/README.md`); the app does not import it |
 
@@ -27,12 +27,13 @@ of trained again. v1 is described in [`v1-data-design.md`](v1-data-design.md), v
 
 | Module | What |
 | --- | --- |
-| `app/routers/` | HTTP endpoints: `experiments`, `data` (pool and datasets), `comparisons`, `catalog`, `runs` (runs, models and `GET /api/cebra/schema`) |
+| `app/routers/` | HTTP endpoints: `experiments`, `data` (pool and datasets), `comparisons`, `catalog`, `runs` (runs, models and `GET /api/cebra/schema`), `analyses` (analyses and `GET /api/analyses/schema`) |
 | `app/data/` | Dataset logic, no HTTP: `ops` (the five operation models), `resolve` (pool down the tree to a resolved dataset), `spec` (resolved dataset, keys, which configs a merged dataset can train with), `store` (database loading) |
+| `app/analysis/` | Comparing embeddings, no HTTP or database: `sgw` (stratified Wasserstein distance, MMD test and HDBSCAN, adapted from [Cebra_GW](https://github.com/HBXK/Cebra_GW)), `compare` (two sides of embeddings: distances, noise floor, test, map) |
 | `app/pipeline/` | Importable without FastAPI: `preprocess` (binning), `splits` (valid trials, random splits), `merge` (pseudo-population join, per-session stacking), `cebra_train` |
 | `app/ibl/` | Catalog sync, the ONE client, real and fake (`IBL_FAKE=1`) data loaders |
 | `app/schemas/` | Pydantic request and response models; `cebra.py` holds the per-mode CEBRA params the Train form is built from |
-| `app/worker.py` | The training loop |
+| `app/worker.py` | The training and analysis loop |
 
 ### Current status
 
@@ -40,7 +41,7 @@ v1 is built in phases ([`v1-data-design.md`](v1-data-design.md#phases)). Done: P
 test database), P1 (pool, dataset tree with subset and split, comparisons as dataset pairs,
 models as the unit of work, the four model views), P3 (merge as a pseudo-population) and P4
 (merge with CEBRA multi-session). Not built yet: P2 (the `binning` operation and comparison
-phases), and a results view for trained models.
+phases). Analyses compare the embeddings of trained models (see [Analyses](#analyses)).
 
 Five processes on one machine: Postgres (local Supabase in Docker), the API (`make api`), the
 worker (`make worker`), the web app (`make web`) and your browser. The browser only talks to the
@@ -137,7 +138,8 @@ With the fake catalog synced and the three processes running:
 4. **Train.** In **3 Models**, click **Train models**. Tick datasets, or a comparison (which
    ticks both of its datasets). Keep mode **Time** and the suggested name `time-01`. For a quick
    check set **Max iterations** to `100` (the default, 5000, takes several minutes per model on
-   a CPU). The footer says what queueing does, e.g. "Trains 4 new models · reuses 0". Click
+   a CPU). **Seeds** queues that many models per dataset, seeds counting up from the config's
+   **Seed**; an analysis needs 2 or more per side to measure seed noise. The footer says what queueing does, e.g. "Trains 4 new models · reuses 0". Click
    **Queue**: the panel switches to the run's details.
 5. **Let the worker train them.** If `make worker` is not running, a yellow bar says so ("The
    worker is not running, so queued models will wait..."); start it. Each model goes
@@ -182,6 +184,49 @@ from app.pipeline.preprocess import preprocess_item, load_preprocessed
 from app.pipeline.cebra_train import train_group, train_multi_session
 from app.pipeline.merge import join_pseudo_population
 ```
+
+## Analyses
+
+An analysis asks how different the embeddings of two sets of trained models are, beyond the
+noise of training. It trains nothing: train the datasets first, with several seeds each
+(**Seeds** in **Train models**). Then either tick models in **3 Models** and click **Compare**,
+click **Compare** on a model's panel, or click **New analysis** in **4 Analyses**. The panel
+lists the succeeded models with one embedding as groups: the seeds of one config on the same
+data. Tick a group for all its seeds, or pick seeds one by one, for side A and for side B. Once
+one side has models, the other side lists first, highlighted, the models they were compared
+with: the same config trained on the other dataset of a comparison. Any other model can be
+picked too. Models trained with different settings (anything but the seed, within a side or
+between the sides) get a warning before queueing, and the analysis keeps it. **Queue** and the
+worker runs it when no model is waiting to train.
+
+Each embedding is one point cloud, used whole (**Max points** cuts it down for a quick
+preview). Every point gets a profile, the quantiles of its distances to the other points of its
+embedding; the distance D between two embeddings is the exact optimal-transport cost between
+their profiles. D ignores rotation, reflection, shifts and the order of the points, so it
+compares the shape of two separately trained models. The **Metric** `auto` is geodesic (the
+angle on the unit sphere) when every model was trained with cosine distance, the CEBRA
+default, and euclidean otherwise.
+
+The result:
+
+- **Between ÷ within**: the mean D between an A and a B embedding over the mean D between two
+  seeds of the same side. About 1 means A and B differ no more than retraining does. It and the
+  test need two or more models on each side; with one, the result is D alone.
+- **Permutation test**: MMD² on the kernel exp(−D² / 2σ²) (σ the median D), with a p-value over
+  every way of relabelling the embeddings into two groups of the same sizes (random
+  relabellings when there are more than **Permutations**). With n seeds per side the smallest
+  possible p is 2 / C(2n, n): 0.1 for 3, 0.008 for 5, so use at least 4.
+- **vs reference**: this ratio over another analysis's, e.g. a random trial split of the same
+  data, which adds the noise of which trials were recorded.
+- Charts: the D matrix, a 2-D map of the embeddings (classical MDS of D), each embedding's mean
+  distance profile, and HDBSCAN clusters found without the labels.
+
+The worker writes `DATA_DIR/analyses/<analysis_id>/analysis.log` and `result.npz` (D, the
+kernel, the map, the mean profiles, sides and seeds). The transports run in parallel threads
+(`ANALYSIS_THREADS`, 0 = every core) within a memory budget (`ANALYSIS_MEMORY_GB`, default 8):
+one pair needs about 40 bytes × n_A × n_B, so two 11k-point embeddings take ~4.8 GB and a few
+minutes. An analysis with a pair over the budget fails before any work, saying so. An analysis
+whose params and models match one that already succeeded in the workspace reuses its result.
 
 ## Real IBL data
 
@@ -262,6 +307,8 @@ nothing.
 | `backend/.env` | `ONE_BASE_URL` | Public IBL server, `https://openalyx.internationalbrainlab.org` |
 | `backend/.env` | `ONE_CACHE_DIR` | Where ONE stores downloaded IBL files (default `~/448-data/ONE`) |
 | `backend/.env` | `IBL_FAKE` | `1` = synthetic IBL data instead of real downloads (dev and tests) |
+| `backend/.env` | `ANALYSIS_MEMORY_GB` | Memory the worker's analysis transports may use at once (default `8`) |
+| `backend/.env` | `ANALYSIS_THREADS` | Threads for an analysis's transports, `0` = every core (default) |
 | `backend/.env` | `CORS_ORIGINS` | Comma-separated allowed origins, e.g. `http://localhost:3000` |
 | `frontend/.env.local` | `NEXT_PUBLIC_API_URL` | `http://localhost:8000` |
 
@@ -282,8 +329,11 @@ nothing.
   dataset.
 - Trial splits are a plain seeded random split of the valid trials (not stratified by choice or
   contrast). A trial is valid when its stimulus, first-movement and feedback times all exist.
-- Models cannot be cancelled, and the app has no results view yet: read the outputs from
-  `DATA_DIR/models/<model_id>/` (the model panel shows the paths).
+- Models and analyses cannot be cancelled. Embeddings are compared by analyses only; read
+  anything else from `DATA_DIR/models/<model_id>/` (the model panel shows the paths).
+- An analysis compares one embedding per model, so a multi-session model (one embedding per
+  session) cannot be picked. A dataset with several unmerged sources trains one model per
+  source; each is its own group in the picker.
 - The worker-online dot uses a 15 s heartbeat, so a worker killed with `kill -9` still shows
   online for up to 15 s.
 - The pool editor's catalog shows at most 2000 rows per filter (the API's default limit);
