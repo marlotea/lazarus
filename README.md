@@ -60,3 +60,9 @@ Open http://localhost:3000 and click **New experiment**.
 - [v1 data design](docs/v1-data-design.md): how pools, datasets, comparisons and models work,
   and what is still planned.
 - [v0 build plan](docs/v0-build-plan.md): the original design.
+
+## Credits
+
+The stratified Wasserstein comparison of embeddings (`backend/app/analysis/sgw.py`) is adapted
+from [Cebra_GW](https://github.com/HBXK/Cebra_GW) by Henri Klinteback, Deven Shidfar,
+Khanh Dao Duc, Manu Madhav and Lior Silberman.
