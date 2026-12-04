@@ -374,6 +374,76 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/analyses/schema": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Analysis Schema
+         * @description JSON Schema of `AnalysisParams`, for the New analysis form.
+         */
+        get: operations["analysis_schema_api_analyses_schema_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/experiments/{experiment_id}/analyses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Analyses
+         * @description The experiment's analyses, newest first, with their models' status and headline.
+         */
+        get: operations["list_analyses_api_experiments__experiment_id__analyses_get"];
+        put?: never;
+        /**
+         * Create Analysis
+         * @description Queue the comparison of the A models with the B models. 409 when an analysis has the
+         *     name; 422 for params out of range, a model that is not a succeeded single-embedding model
+         *     of this experiment, a model on both sides, or a reference of another experiment.
+         */
+        post: operations["create_analysis_api_experiments__experiment_id__analyses_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/experiments/{experiment_id}/analyses/{analysis_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Analysis
+         * @description One analysis with its full result.
+         */
+        get: operations["get_analysis_api_experiments__experiment_id__analyses__analysis_id__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Analysis
+         * @description Delete the analysis. Its models stay, and so do its files.
+         */
+        delete: operations["delete_analysis_api_experiments__experiment_id__analyses__analysis_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -398,6 +468,190 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** Analysis */
+        Analysis: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Reference Analysis Id */
+            reference_analysis_id: string | null;
+            /** Label A */
+            label_a: string;
+            /** Label B */
+            label_b: string;
+            /** Params */
+            params: {
+                [key: string]: unknown;
+            };
+            /**
+             * Metric
+             * @enum {string}
+             */
+            metric: "Geodesic" | "Euclidean";
+            /** Warnings */
+            warnings: string[];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "succeeded" | "failed";
+            /** Error */
+            error: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Started At */
+            started_at: string | null;
+            /** Finished At */
+            finished_at: string | null;
+            /** Models */
+            models: components["schemas"]["AnalysisModel"][];
+            headline: components["schemas"]["Headline"] | null;
+        };
+        /**
+         * AnalysisCreate
+         * @description Compare the embeddings of the A models with those of the B models: succeeded models of
+         *     the experiment with one embedding each. Two or more per side (seeds of one config) give
+         *     the noise floor, the ratio and the test; with one, only the distances.
+         */
+        AnalysisCreate: {
+            /** Name */
+            name: string;
+            /** Model Ids A */
+            model_ids_a: string[];
+            /** Model Ids B */
+            model_ids_b: string[];
+            /** Analysis */
+            analysis?: {
+                [key: string]: unknown;
+            };
+            /** Reference Analysis Id */
+            reference_analysis_id?: string | null;
+        };
+        /** AnalysisDetail */
+        AnalysisDetail: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Reference Analysis Id */
+            reference_analysis_id: string | null;
+            /** Label A */
+            label_a: string;
+            /** Label B */
+            label_b: string;
+            /** Params */
+            params: {
+                [key: string]: unknown;
+            };
+            /**
+             * Metric
+             * @enum {string}
+             */
+            metric: "Geodesic" | "Euclidean";
+            /** Warnings */
+            warnings: string[];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "succeeded" | "failed";
+            /** Error */
+            error: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Started At */
+            started_at: string | null;
+            /** Finished At */
+            finished_at: string | null;
+            /** Models */
+            models: components["schemas"]["AnalysisModel"][];
+            headline: components["schemas"]["Headline"] | null;
+            /** Output Dir */
+            output_dir: string | null;
+            result: components["schemas"]["AnalysisResult"] | null;
+        };
+        /** AnalysisModel */
+        AnalysisModel: {
+            /**
+             * Model Id
+             * Format: uuid
+             */
+            model_id: string;
+            /**
+             * Side
+             * @enum {string}
+             */
+            side: "A" | "B";
+            /** Seed */
+            seed: number;
+            /** Label */
+            label: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "succeeded" | "failed";
+        };
+        /**
+         * AnalysisResult
+         * @description What `app.analysis.compare` found. Clouds are in model order: A's, then B's.
+         */
+        AnalysisResult: {
+            /** Between */
+            between: number;
+            /** Within */
+            within: number | null;
+            /** Ratio */
+            ratio: number | null;
+            /** P Value */
+            p_value: number | null;
+            /** Exact */
+            exact: boolean | null;
+            /** N Labellings */
+            n_labellings: number | null;
+            /**
+             * Metric
+             * @enum {string}
+             */
+            metric: "Geodesic" | "Euclidean";
+            /** Sides */
+            sides: ("A" | "B")[];
+            /** Seeds */
+            seeds: number[];
+            /** N Points */
+            n_points: number[];
+            /** Distances */
+            distances: number[][];
+            /** Sigma */
+            sigma: number;
+            /** Within A */
+            within_a: number | null;
+            /** Within B */
+            within_b: number | null;
+            /** Mmd2 */
+            mmd2: number | null;
+            /** Clusters */
+            clusters: number[];
+            /** Rand Index */
+            rand_index: number | null;
+            /** Mds */
+            mds: number[][];
+            /** Mean Profiles */
+            mean_profiles: number[][];
+        };
         /**
          * AttributeSplitOp
          * @description A takes the sources whose subject, session or region is in `a`; B those in `b`.
@@ -667,6 +921,25 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /**
+         * Headline
+         * @description The summary a row shows. All but `between` are null unless both sides have two models
+         *     or more.
+         */
+        Headline: {
+            /** Between */
+            between: number;
+            /** Within */
+            within: number | null;
+            /** Ratio */
+            ratio: number | null;
+            /** P Value */
+            p_value: number | null;
+            /** Exact */
+            exact: boolean | null;
+            /** N Labellings */
+            n_labellings: number | null;
+        };
         /** HealthResponse */
         HealthResponse: {
             /** Ok */
@@ -701,6 +974,12 @@ export interface components {
             id: string;
             /** Key */
             key: string;
+            /** Data Key */
+            data_key: string;
+            /** Config Key */
+            config_key: string;
+            /** N Embeddings */
+            n_embeddings: number;
             /**
              * Mode
              * @enum {string}
@@ -769,6 +1048,12 @@ export interface components {
             id: string;
             /** Key */
             key: string;
+            /** Data Key */
+            data_key: string;
+            /** Config Key */
+            config_key: string;
+            /** N Embeddings */
+            n_embeddings: number;
             /**
              * Mode
              * @enum {string}
@@ -855,6 +1140,8 @@ export interface components {
              * Format: uuid
              */
             dataset_id: string;
+            /** Seed */
+            seed: number;
             /** Key */
             key: string;
             /** Sources */
@@ -966,6 +1253,11 @@ export interface components {
             params?: {
                 [key: string]: unknown;
             };
+            /**
+             * N Seeds
+             * @default 1
+             */
+            n_seeds: number;
             /** Name */
             name: string;
         };
@@ -1101,6 +1393,11 @@ export interface components {
             params?: {
                 [key: string]: unknown;
             };
+            /**
+             * N Seeds
+             * @default 1
+             */
+            n_seeds: number;
         };
         /**
          * TrialSplitOp
@@ -1918,6 +2215,161 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ModelDetail"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    analysis_schema_api_analyses_schema_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    list_analyses_api_experiments__experiment_id__analyses_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                experiment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Analysis"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_analysis_api_experiments__experiment_id__analyses_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                experiment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnalysisCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Analysis"];
+                };
+            };
+            /** @description Name already used in this experiment */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `detail` is a list of `{type, loc, msg}`, like a validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_analysis_api_experiments__experiment_id__analyses__analysis_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                experiment_id: string;
+                analysis_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalysisDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_analysis_api_experiments__experiment_id__analyses__analysis_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                experiment_id: string;
+                analysis_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

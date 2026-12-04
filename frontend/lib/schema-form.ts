@@ -119,6 +119,18 @@ export function validateValue(s: JsonSchema, value: unknown): string | true {
   return true;
 }
 
+/** Most seeds one config can queue at once (the backend's limit). */
+export const SEEDS_MAX = 20;
+
+/** Client check of a seeds count typed into a form: a whole number from `min` to SEEDS_MAX. */
+export function validateSeeds(value: string, min: number): string | true {
+  const text = String(value ?? "").trim();
+  const n = Number(text);
+  if (!text || !Number.isInteger(n)) return "Enter a whole number";
+  if (n < min || n > SEEDS_MAX) return `Between ${min} and ${SEEDS_MAX}`;
+  return true;
+}
+
 /** Form value -> request body value. */
 export function toSubmitValue(s: JsonSchema, value: unknown): unknown {
   const k = fieldKind(s)?.kind;
@@ -202,7 +214,7 @@ export function binningSummary(v: Record<string, unknown>): string {
 }
 
 /** Body fields that hold an object of schema-driven fields. */
-const GROUPS = ["params", "binning"];
+const GROUPS = ["params", "binning", "analysis"];
 
 /**
  * FastAPI error `loc` -> form field name: `["body","name"]` -> `name`,

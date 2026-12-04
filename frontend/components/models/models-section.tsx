@@ -1,18 +1,19 @@
 "use client";
 
 import { useState } from "react";
-import { AlertTriangle, Plus } from "lucide-react";
+import { AlertTriangle, GitCompareArrows, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ErrorState } from "@/components/error-state";
-import { ModelList, ModelsTable } from "@/components/models/models-table";
+import { ModelList, ModelsTable, type Selection } from "@/components/models/models-table";
 import { StatusBadge } from "@/components/models/status-badge";
 import { SectionHeading } from "@/components/section-heading";
 import { useHealth } from "@/components/worker-status";
 import type { Comparison, Dataset, ModelSummary, Run } from "@/lib/api";
 import { formatDateTime, plural } from "@/lib/format";
+import { comparable } from "@/lib/analyses";
 import { MODEL_VIEWS, byComparison, byDataset, byRun, type ModelView } from "@/lib/models";
 import { setPanel } from "@/lib/panel";
 import { useComparisons, useExperimentData, useModels, useRuns } from "@/lib/queries";
@@ -43,9 +44,10 @@ function TrainButton({ ready }: { ready: boolean }) {
 }
 
 /** Section 3 of the experiment page: every model the experiment's runs asked for, in four
- *  views. */
+ *  views. Trained models can be ticked and compared in a new analysis. */
 export function ModelsSection({ experimentId }: { experimentId: string }) {
   const [view, setView] = useState<ModelView>("flat");
+  const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
   const models = useModels(experimentId);
   const runs = useRuns(experimentId);
   const data = useExperimentData(experimentId);
@@ -57,9 +59,22 @@ export function ModelsSection({ experimentId }: { experimentId: string }) {
     health.isFetched && !workerOnline && !!models.data?.some((m) => m.status === "queued");
   const queries = [models, runs, data, comparisons];
   const failed = queries.find((q) => q.isError);
+  // Ticks of models since deleted or no longer comparable drop out.
+  const selected = new Set(
+    models.data?.filter((m) => comparable(m) && ticked.has(m.id)).map((m) => m.id),
+  );
+  const selection: Selection = {
+    selected,
+    toggle: (id) => {
+      const next = new Set(selected);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      setTicked(next);
+    },
+  };
 
   return (
-    <section aria-labelledby="models-heading">
+    <section aria-labelledby="models-heading" className="mb-8">
       <SectionHeading
         n={3}
         id="models-heading"
@@ -82,23 +97,44 @@ export function ModelsSection({ experimentId }: { experimentId: string }) {
         </div>
       )}
 
-      <ToggleGroup
-        type="single"
-        variant="outline"
-        size="sm"
-        spacing={0}
-        value={view}
-        onValueChange={(v) => v && setView(v as ModelView)}
-        aria-label="Model view"
-        className="mb-3"
-        data-testid="model-views"
-      >
-        {MODEL_VIEWS.map((v) => (
-          <ToggleGroupItem key={v.value} value={v.value} className="px-3">
-            {v.label}
-          </ToggleGroupItem>
-        ))}
-      </ToggleGroup>
+      <div className="mb-3 flex flex-wrap items-center gap-3">
+        <ToggleGroup
+          type="single"
+          variant="outline"
+          size="sm"
+          spacing={0}
+          value={view}
+          onValueChange={(v) => v && setView(v as ModelView)}
+          aria-label="Model view"
+          data-testid="model-views"
+        >
+          {MODEL_VIEWS.map((v) => (
+            <ToggleGroupItem key={v.value} value={v.value} className="px-3">
+              {v.label}
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
+        {selected.size > 0 && (
+          <div className="ml-auto flex items-center gap-2" data-testid="model-selection">
+            <span className="text-[13px] text-zinc-600">
+              {plural(selected.size, "model")} ticked
+            </span>
+            <Button variant="ghost" size="sm" onClick={() => setTicked(new Set())}>
+              Clear
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => {
+                setPanel({ kind: "new-analysis", modelIds: [...selected] });
+                setTicked(new Set());
+              }}
+            >
+              <GitCompareArrows aria-hidden />
+              Compare
+            </Button>
+          </div>
+        )}
+      </div>
 
       <div className={CARD} data-testid="models-card" data-view={view}>
         {failed ? (
@@ -120,6 +156,7 @@ export function ModelsSection({ experimentId }: { experimentId: string }) {
         ) : (
           <ModelViewBody
             view={view}
+            selection={selection}
             models={models.data}
             runs={runs.data}
             datasets={data.data.datasets}
@@ -141,18 +178,20 @@ function GroupHeading({ children }: { children: React.ReactNode }) {
 
 function ModelViewBody({
   view,
+  selection,
   models,
   runs,
   datasets,
   comparisons,
 }: {
   view: ModelView;
+  selection: Selection;
   models: ModelSummary[];
   runs: Run[];
   datasets: Dataset[];
   comparisons: Comparison[];
 }) {
-  if (view === "flat") return <ModelsTable models={models} />;
+  if (view === "flat") return <ModelsTable models={models} selection={selection} />;
   if (view === "dataset") {
     return byDataset(models, datasets).map((g) => (
       <div key={g.id} data-testid="model-group" data-group={g.name}>
@@ -160,7 +199,7 @@ function ModelViewBody({
           <h3 className="font-semibold">{g.name}</h3>
           <span className="text-[13px] text-zinc-500">{plural(g.models.length, "model")}</span>
         </GroupHeading>
-        <ModelsTable models={g.models} />
+        <ModelsTable models={g.models} selection={selection} />
       </div>
     ));
   }
@@ -213,6 +252,7 @@ function ModelViewBody({
         </Button>
       </GroupHeading>
       <ModelsTable
+        selection={selection}
         models={list.map((x) => x.model)}
         reused={new Set(list.filter((x) => x.reused).map((x) => x.model.id))}
       />

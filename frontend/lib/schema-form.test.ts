@@ -9,6 +9,7 @@ import {
   binningSummary,
   schemaColumns,
   toSubmitObject,
+  validateSeeds,
   validateValue,
   type JsonSchema,
 } from "@/lib/schema-form";
@@ -140,6 +141,7 @@ describe("fieldFromLoc / errorDetails", () => {
     expect(fieldFromLoc(["body", "name"])).toBe("name");
     expect(fieldFromLoc(["body", "dataset_ids", 0])).toBe("dataset_ids");
     expect(fieldFromLoc(["body", "params", "output_dimension"])).toBe("params.output_dimension");
+    expect(fieldFromLoc(["body", "analysis", "n_quantile"])).toBe("analysis.n_quantile");
     expect(fieldFromLoc(["body", "params", "continuous_labels", 0])).toBe(
       "params.continuous_labels",
     );
@@ -157,5 +159,16 @@ describe("fieldFromLoc / errorDetails", () => {
       { msg: "Experiment not found" },
     ]);
     expect(errorDetails(null)).toEqual([]);
+  });
+});
+
+describe("validateSeeds", () => {
+  it("takes whole numbers from the minimum to 20", () => {
+    expect(validateSeeds("5", 2)).toBe(true);
+    expect(validateSeeds("1", 1)).toBe(true);
+    expect(validateSeeds("1", 2)).toBe("Between 2 and 20");
+    expect(validateSeeds("21", 1)).toBe("Between 1 and 20");
+    expect(validateSeeds("2.5", 1)).toBe("Enter a whole number");
+    expect(validateSeeds(" ", 1)).toBe("Enter a whole number");
   });
 });

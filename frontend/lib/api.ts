@@ -109,6 +109,11 @@ export type ModelSummary = Schemas["ModelSummary"];
 export type ModelDetail = Schemas["ModelDetail"];
 export type ModelUse = Schemas["ModelUse"];
 export type CebraSchema = Schemas["CebraSchema"];
+export type Analysis = Schemas["Analysis"];
+export type AnalysisDetail = Schemas["AnalysisDetail"];
+export type AnalysisCreate = Schemas["AnalysisCreate"];
+export type AnalysisResult = Schemas["AnalysisResult"];
+export type Headline = Schemas["Headline"];
 
 /** Each mode's param schema by mode name. */
 export const modeSchemas = (s: CebraSchema) => s.modes as Record<string, JsonSchema>;
@@ -145,6 +150,7 @@ export const api = {
     apiFetch<CatalogItem[]>(`/api/catalog/items${toQuery(q)}`),
   catalogRegions: () => apiFetch<CatalogRegion[]>("/api/catalog/regions"),
   cebraSchema: () => apiFetch<CebraSchema>("/api/cebra/schema"),
+  analysisSchema: () => apiFetch<JsonSchema>("/api/analyses/schema"),
   experiments: {
     list: () => apiFetch<Experiment[]>("/api/experiments"),
     get: (id: string) => apiFetch<Experiment>(exp(id)),
@@ -176,6 +182,13 @@ export const api = {
     createRun: (id: string, body: RunCreate) => apiFetch<Run>(`${exp(id)}/runs`, post(body)),
     models: (id: string) => apiFetch<ModelSummary[]>(`${exp(id)}/models`),
     model: (id: string, modelId: string) => apiFetch<ModelDetail>(sub(id, "models", modelId)),
+    analyses: (id: string) => apiFetch<Analysis[]>(`${exp(id)}/analyses`),
+    analysis: (id: string, analysisId: string) =>
+      apiFetch<AnalysisDetail>(sub(id, "analyses", analysisId)),
+    createAnalysis: (id: string, body: AnalysisCreate) =>
+      apiFetch<Analysis>(`${exp(id)}/analyses`, post(body)),
+    deleteAnalysis: (id: string, analysisId: string) =>
+      apiFetch<null>(sub(id, "analyses", analysisId), { method: "DELETE" }),
   },
 };
 
@@ -190,7 +203,11 @@ export const queryKeys = {
   run: (id: string, runId: string) => ["experiments", id, "runs", runId] as const,
   models: (id: string) => ["experiments", id, "models"] as const,
   model: (id: string, modelId: string) => ["experiments", id, "models", modelId] as const,
+  analyses: (id: string) => ["experiments", id, "analyses"] as const,
+  analysis: (id: string, analysisId: string) =>
+    ["experiments", id, "analyses", analysisId] as const,
   catalogItems: (q: CatalogQuery) => ["catalog", "items", q] as const,
   catalogRegions: ["catalog", "regions"] as const,
   cebraSchema: ["cebra", "schema"] as const,
+  analysisSchema: ["analyses", "schema"] as const,
 };

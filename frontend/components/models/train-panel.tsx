@@ -9,14 +9,18 @@ import { Button } from "@/components/ui/button";
 import {
   Form,
   FormControl,
+  FormDescription,
   FormField,
   FormItem,
   FormLabel,
   FormMessage,
 } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { SchemaField } from "@/components/cebra/SchemaField";
+import {
+  CebraConfigSections,
+  FormSection,
+  allModeParams,
+} from "@/components/cebra/config-sections";
 import { TreeCheckbox } from "@/components/data/grouped-tree";
 import {
   PanelBody,
@@ -46,18 +50,17 @@ import {
   useRuns,
 } from "@/lib/queries";
 import {
-  MODES,
+  SEEDS_MAX,
   errorDetails,
   fieldFromLoc,
-  initialValue,
   nextRunName,
   toSubmitObject,
   type FieldValue,
   type JsonSchema,
   type Mode,
+  validateSeeds,
 } from "@/lib/schema-form";
 import { useDebouncedValue } from "@/lib/use-debounced-value";
-import { cn } from "@/lib/utils";
 
 const NAME_MAX = 100;
 const PLAN_DEBOUNCE_MS = 300;
@@ -66,9 +69,12 @@ const DUPLICATE_NAME = "Name already used in this experiment";
 type FormValues = {
   dataset_ids: string[];
   name: string;
+  /** Text, as typed. */
+  n_seeds: string;
   mode: Mode;
   params: Record<string, FieldValue>;
 };
+
 
 /** Side panel to queue one config over several datasets as one run. */
 export function TrainPanel({ experimentId }: { experimentId: string }) {
@@ -100,26 +106,6 @@ export function TrainPanel({ experimentId }: { experimentId: string }) {
       datasets={data.data.datasets}
       comparisons={comparisons.data}
     />
-  );
-}
-
-function Section({
-  title,
-  children,
-  className,
-}: {
-  title: string;
-  children: React.ReactNode;
-  className?: string;
-}) {
-  const id = `section-${title.toLowerCase().replace(/\W+/g, "-")}`;
-  return (
-    <section aria-labelledby={id} className={cn("border-b border-zinc-200 px-5 py-5", className)}>
-      <h3 id={id} className="mb-3 text-[15px] font-semibold">
-        {title}
-      </h3>
-      {children}
-    </section>
   );
 }
 
@@ -166,16 +152,13 @@ function TrainForm({
   const refresh = useRefreshExperiment(experimentId);
   const modeSchemas = schema.modes as Record<Mode, JsonSchema>;
 
-  // Form state holds every mode's params, so a value typed in one mode survives a switch.
-  const [defaultValues] = useState<FormValues>(() => {
-    const params: Record<string, FieldValue> = {};
-    for (const m of MODES) {
-      for (const [key, s] of Object.entries(modeSchemas[m.value].properties ?? {})) {
-        if (!(key in params)) params[key] = initialValue(s);
-      }
-    }
-    return { dataset_ids: [], name: nextRunName("time", runNames), mode: "time", params };
-  });
+  const [defaultValues] = useState<FormValues>(() => ({
+    dataset_ids: [],
+    name: nextRunName("time", runNames),
+    n_seeds: "1",
+    mode: "time",
+    params: allModeParams(modeSchemas),
+  }));
   const form = useForm<FormValues>({ defaultValues });
   const values = useWatch({ control: form.control });
   const mode = values.mode ?? "time";
@@ -191,17 +174,16 @@ function TrainForm({
   }, [takenNames, form]);
 
   const modeProps = Object.entries(modeSchemas[mode].properties ?? {});
-  const labelProps = modeProps.filter(([, s]) => s["x-group"] === "labels");
-  const modelProps = modeProps.filter(([, s]) => s["x-group"] !== "labels");
-  const modeInfo = MODES.find((m) => m.value === mode)!;
 
   const request = (v: {
     mode?: Mode;
     dataset_ids?: string[];
+    n_seeds?: string;
     params?: Record<string, unknown>;
   }): TrainRequest => ({
     mode: v.mode ?? "time",
     dataset_ids: v.dataset_ids ?? [],
+    n_seeds: validateSeeds(v.n_seeds ?? "", 1) === true ? Number(v.n_seeds) : 1,
     params: toSubmitObject(modeSchemas[v.mode ?? "time"], v.params),
   });
   // Debounced as text: a new object each render would never settle.
@@ -225,6 +207,7 @@ function TrainForm({
   }
 
   function changeMode(next: Mode) {
+    form.clearErrors("mode");
     form.setValue("mode", next);
     if (!nameEdited.current) {
       form.setValue("name", nextRunName(next, runNames));
@@ -244,6 +227,7 @@ function TrainForm({
         const field = fieldFromLoc(d.loc);
         const known =
           field === "name" ||
+          field === "n_seeds" ||
           field === "dataset_ids" ||
           field === "mode" ||
           (field?.startsWith("params.") && modeProps.some(([k]) => `params.${k}` === field));
@@ -342,89 +326,72 @@ function TrainForm({
             )}
           />
 
-          <Section title="Basics">
-            <FormField
-              control={form.control}
-              name="name"
-              rules={{
-                validate: (v) => {
-                  const name = String(v).trim();
-                  if (!name) return "Name is required";
-                  if (name.length > NAME_MAX) return `At most ${NAME_MAX} characters`;
-                  return true;
-                },
-              }}
-              render={({ field }) => (
-                <FormItem className="max-w-sm gap-1.5">
-                  <FormLabel>Run name</FormLabel>
-                  <FormControl>
-                    <Input
-                      className="font-mono text-xs"
-                      autoComplete="off"
-                      {...field}
-                      onChange={(e) => {
-                        nameEdited.current = true;
-                        field.onChange(e);
-                      }}
-                    />
-                  </FormControl>
-                  <FormMessage className="text-xs" />
-                </FormItem>
-              )}
-            />
-          </Section>
-
-          <Section title="Mode">
-            <FormField
-              control={form.control}
-              name="mode"
-              render={() => (
-                <FormItem className="gap-0">
-                  <ToggleGroup
-                    type="single"
-                    variant="outline"
-                    spacing={0}
-                    value={mode}
-                    onValueChange={(v) => {
-                      if (!v) return;
-                      form.clearErrors("mode");
-                      changeMode(v as Mode);
-                    }}
-                    aria-label="Mode"
-                    aria-describedby="mode-hint"
-                  >
-                    {MODES.map((m) => (
-                      <ToggleGroupItem key={m.value} value={m.value} className="px-4">
-                        {m.label}
-                      </ToggleGroupItem>
-                    ))}
-                  </ToggleGroup>
-                  <p id="mode-hint" className="mt-2 text-zinc-500" data-testid="mode-hint">
-                    {modeInfo.hint}
-                  </p>
-                  <FormMessage className="mt-1 text-xs" />
-                </FormItem>
-              )}
-            />
-          </Section>
-
-          {labelProps.length > 0 && (
-            <Section title="Behaviour labels">
-              <div className="grid gap-x-5 gap-y-4 sm:grid-cols-2">
-                {labelProps.map(([key, s]) => (
-                  <SchemaField key={key} name={`params.${key}`} schema={s} control={form.control} />
-                ))}
-              </div>
-            </Section>
-          )}
-
-          <Section title="Model and training" className="border-b-0">
+          <FormSection title="Basics">
             <div className="grid gap-x-5 gap-y-4 sm:grid-cols-2">
-              {modelProps.map(([key, s]) => (
-                <SchemaField key={key} name={`params.${key}`} schema={s} control={form.control} />
-              ))}
+              <FormField
+                control={form.control}
+                name="name"
+                rules={{
+                  validate: (v) => {
+                    const name = String(v).trim();
+                    if (!name) return "Name is required";
+                    if (name.length > NAME_MAX) return `At most ${NAME_MAX} characters`;
+                    return true;
+                  },
+                }}
+                render={({ field }) => (
+                  <FormItem className="content-start gap-1.5">
+                    <FormLabel>Run name</FormLabel>
+                    <FormControl>
+                      <Input
+                        className="font-mono text-xs"
+                        autoComplete="off"
+                        {...field}
+                        onChange={(e) => {
+                          nameEdited.current = true;
+                          field.onChange(e);
+                        }}
+                      />
+                    </FormControl>
+                    <FormMessage className="text-xs" />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name="n_seeds"
+                rules={{ validate: (v) => validateSeeds(v, 1) }}
+                render={({ field }) => (
+                  <FormItem className="content-start gap-1.5">
+                    <FormLabel>Seeds</FormLabel>
+                    <FormControl>
+                      <Input
+                        type="number"
+                        inputMode="numeric"
+                        min={1}
+                        max={SEEDS_MAX}
+                        className="font-mono text-xs"
+                        {...field}
+                      />
+                    </FormControl>
+                    <FormDescription className="text-xs">
+                      One model per seed, from the config&apos;s seed up. Analyses need 2 or
+                      more to measure seed noise.
+                    </FormDescription>
+                    <FormMessage className="text-xs" />
+                  </FormItem>
+                )}
+              />
             </div>
-          </Section>
+          </FormSection>
+
+          <CebraConfigSections
+            control={form.control}
+            modeSchemas={modeSchemas}
+            mode={mode}
+            onModeChange={changeMode}
+            className="border-b-0"
+          />
         </PanelBody>
 
         <PanelFooter>

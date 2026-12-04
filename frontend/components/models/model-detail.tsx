@@ -1,6 +1,8 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import { GitCompareArrows } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import {
   Pairs,
   PanelBody,
@@ -12,6 +14,7 @@ import {
 import { ReusedTag } from "@/components/models/models-table";
 import { StatusBadge } from "@/components/models/status-badge";
 import { ApiError, api, modeSchemas, queryKeys, type CebraSchema, type ModelDetail } from "@/lib/api";
+import { comparable } from "@/lib/analyses";
 import { formatDateTime, formatDuration } from "@/lib/format";
 import { formatLoss, modelLabel, sourceLabel } from "@/lib/models";
 import { mergeLabel } from "@/lib/ops";
@@ -79,6 +82,17 @@ function ModelBody({
           <span className="font-mono text-xs text-zinc-500" title={m.key}>
             key {m.key.slice(0, 12)}
           </span>
+          {comparable(m) && (
+            <Button
+              className="ml-auto"
+              variant="outline"
+              size="sm"
+              onClick={() => setPanel({ kind: "new-analysis", modelIds: [m.id] })}
+            >
+              <GitCompareArrows aria-hidden />
+              Compare
+            </Button>
+          )}
         </div>
       </header>
 

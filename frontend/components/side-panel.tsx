@@ -4,6 +4,8 @@ import { useEffect, useRef } from "react";
 import { useParams } from "next/navigation";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { AnalysisDetailPanel } from "@/components/analyses/analysis-detail";
+import { NewAnalysisPanel } from "@/components/analyses/new-analysis";
 import { ComparisonEditor } from "@/components/comparisons/comparison-editor";
 import { DatasetEditor } from "@/components/data/dataset-editor";
 import { PoolEditor } from "@/components/data/pool-editor";
@@ -54,6 +56,18 @@ const PANELS: { [K in PanelKind]: Entry<K> } = {
   run: {
     title: "Run details",
     render: (experimentId, p) => <RunDetailPanel experimentId={experimentId} runId={p.id} />,
+  },
+  "new-analysis": {
+    title: "New analysis",
+    render: (experimentId, p) => (
+      <NewAnalysisPanel experimentId={experimentId} modelIds={p.modelIds} />
+    ),
+  },
+  analysis: {
+    title: "Analysis",
+    render: (experimentId, p) => (
+      <AnalysisDetailPanel experimentId={experimentId} analysisId={p.id} />
+    ),
   },
 };
 

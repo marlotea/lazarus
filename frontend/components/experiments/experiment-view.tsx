@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { AnalysesSection } from "@/components/analyses/analyses-section";
 import { ComparisonsSection } from "@/components/comparisons/comparisons-section";
 import { DataSection } from "@/components/data/data-section";
 import { ErrorState } from "@/components/error-state";
@@ -111,6 +112,8 @@ export function ExperimentView({ id }: { id: string }) {
       <ComparisonsSection experimentId={exp.id} />
 
       <ModelsSection experimentId={exp.id} />
+
+      <AnalysesSection experimentId={exp.id} />
     </div>
   );
 }

@@ -8,9 +8,11 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { Checkbox } from "@/components/ui/checkbox";
 import { StatusBadge } from "@/components/models/status-badge";
 import { useActivePanel } from "@/components/panel";
 import type { ModelSummary } from "@/lib/api";
+import { comparable } from "@/lib/analyses";
 import { formatDateTime } from "@/lib/format";
 import { datasetNames, formatLoss, modelLabel } from "@/lib/models";
 import { setPanel } from "@/lib/panel";
@@ -25,14 +27,19 @@ export function ReusedTag() {
   );
 }
 
+/** Ticked models, to compare in a new analysis. */
+export type Selection = { selected: ReadonlySet<string>; toggle: (id: string) => void };
+
 /** One row per model; a row opens the model's detail panel. `reused` marks models a run
- *  took from the cache. */
+ *  took from the cache; with `selection`, trained models get a box to tick. */
 export function ModelsTable({
   models,
   reused,
+  selection,
 }: {
   models: ModelSummary[];
   reused?: ReadonlySet<string>;
+  selection?: Selection;
 }) {
   const panel = useActivePanel();
   const open = panel?.kind === "model" ? panel.id : null;
@@ -40,7 +47,12 @@ export function ModelsTable({
     <Table data-testid="models-table">
       <TableHeader>
         <TableRow className="hover:bg-transparent">
-          <TableHead className="pl-5">Model</TableHead>
+          {selection && (
+            <TableHead className="w-0 pr-0 pl-5">
+              <span className="sr-only">Compare</span>
+            </TableHead>
+          )}
+          <TableHead className={selection ? undefined : "pl-5"}>Model</TableHead>
           <TableHead>Dataset</TableHead>
           <TableHead>Mode</TableHead>
           <TableHead>Status</TableHead>
@@ -57,7 +69,18 @@ export function ModelsTable({
             onClick={() => setPanel({ kind: "model", id: m.id })}
             className="cursor-pointer hover:bg-zinc-50 data-[state=selected]:bg-blue-50"
           >
-            <TableCell className="pl-5">
+            {selection && (
+              <TableCell className="pr-0 pl-5" onClick={(e) => e.stopPropagation()}>
+                {comparable(m) && (
+                  <Checkbox
+                    checked={selection.selected.has(m.id)}
+                    onCheckedChange={() => selection.toggle(m.id)}
+                    aria-label={`Tick ${modelLabel(m)} seed ${String(m.params.seed)} to compare`}
+                  />
+                )}
+              </TableCell>
+            )}
+            <TableCell className={selection ? undefined : "pl-5"}>
               <button
                 type="button"
                 className="rounded-sm text-left font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring/50"

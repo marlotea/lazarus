@@ -1,13 +1,13 @@
 // Queries of the experiment page, shared by its sections and panels so they read one cache.
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, queryKeys, type ModelSummary, type Run } from "@/lib/api";
+import { api, queryKeys, type Analysis, type ModelSummary, type Run } from "@/lib/api";
 import { isActive } from "@/lib/models";
 
 /** How often model and run lists refresh while something is queued or running. */
 export const POLL_MS = 3_000;
 
-type HasStatus = Pick<ModelSummary | Run, "status">;
+type HasStatus = Pick<ModelSummary | Run | Analysis, "status">;
 
 const busy = (rows?: readonly HasStatus[]) => !!rows?.some((r) => isActive(r.status)) && POLL_MS;
 
@@ -41,6 +41,22 @@ export function useRuns(experimentId: string) {
     queryKey: queryKeys.runs(experimentId),
     queryFn: () => api.experiments.runs(experimentId),
     refetchInterval: (query) => busy(query.state.data),
+  });
+}
+
+export function useAnalyses(experimentId: string) {
+  return useQuery({
+    queryKey: queryKeys.analyses(experimentId),
+    queryFn: () => api.experiments.analyses(experimentId),
+    refetchInterval: (query) => busy(query.state.data),
+  });
+}
+
+export function useAnalysisSchema() {
+  return useQuery({
+    queryKey: queryKeys.analysisSchema,
+    queryFn: api.analysisSchema,
+    staleTime: Infinity,
   });
 }
 
