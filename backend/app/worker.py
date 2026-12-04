@@ -1,16 +1,21 @@
-"""CEBRA worker: polls Postgres for queued models and trains them, one at a time.
+"""CEBRA worker: polls Postgres for queued models and trains them, one at a time, and runs the
+queued analyses when no model is waiting.
 
     cd backend && uv run python -m app.worker      # or: make worker
 
-On start, models left `running` by a previous worker are marked failed ("worker restarted
-mid-run"). A background thread upserts a heartbeat every 3 s (also while training, so the UI
-keeps showing "Worker online"); the main loop claims the oldest queued model every 3 s, with
-SKIP LOCKED so two workers never train the same one. A model trains on its frozen dataset
+On start, models and analyses left `running` by a previous worker are marked failed ("worker
+restarted mid-run"). A background thread upserts a heartbeat every 3 s (also while training, so
+the UI keeps showing "Worker online"); the main loop claims the oldest queued model every 3 s,
+with SKIP LOCKED so two workers never train the same one. A model trains on its frozen dataset
 snapshot: preprocess each source (cached), join them if the dataset is merged, train, then
-record one `model_outputs` row per source and the final loss. Any
-exception fails the model with the last 2000 characters of the traceback. Ctrl-C / SIGTERM
-fails the current model with "worker stopped". Each model logs to
-`DATA_DIR/models/<model_id>/train.log`; a run's status follows from its models.
+record one `model_outputs` row per source and the final loss. With no model queued, the loop
+claims the oldest queued analysis and compares its models' embeddings (app.analysis.compare);
+an analysis only lists models that had succeeded when it was queued. Any exception
+fails the model or analysis with the last 2000 characters of the traceback. Ctrl-C / SIGTERM
+fails the current one with "worker stopped". Each model logs to
+`DATA_DIR/models/<model_id>/train.log` and each analysis to
+`DATA_DIR/analyses/<analysis_id>/analysis.log`, next to its `result.npz`; a run's status
+follows from its models.
 """
 
 from __future__ import annotations
@@ -23,21 +28,25 @@ import threading
 import time
 import traceback
 import uuid
-from collections.abc import Mapping, Sequence
+from collections import defaultdict
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import numpy as np
-from sqlalchemy import delete, func, text, update
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 
+from app.analysis import compare
 from app.data.spec import MultiSession, PseudoPopulation, ResolvedDataset, Source
 from app.db import SessionLocal
-from app.models import Model, ModelOutput, WorkerHeartbeat
+from app.models import Analysis, AnalysisModel, Model, ModelOutput, WorkerHeartbeat
 from app.pipeline.cebra_train import train_group, train_multi_session
 from app.pipeline.merge import SourceData, by_session, merged_npz, stack_regions
 from app.pipeline.preprocess import load_preprocessed, preprocess_item
+from app.schemas.analyses import AnalysisParams
 from app.schemas.cebra import PARAMS_BY_MODE, CebraParams
 from app.settings import get_settings
 
@@ -58,6 +67,16 @@ returning *;
 """
 )
 
+# Claim the oldest queued analysis, as for models.
+CLAIM_ANALYSIS_SQL = text(
+    """
+update analyses set status = 'running', started_at = now(), finished_at = null, error = null
+where id = (select id from analyses where status = 'queued'
+            order by created_at, id limit 1 for update skip locked)
+returning *;
+"""
+)
+
 
 # --- database steps ---------------------------------------------------------------------
 
@@ -70,6 +89,19 @@ def fail_interrupted_models() -> list[uuid.UUID]:
             .where(Model.status == "running")
             .values(status="failed", error=RESTARTED, finished_at=func.now())
             .returning(Model.id)
+        ).all()
+        db.commit()
+    return list(ids)
+
+
+def fail_interrupted_analyses() -> list[uuid.UUID]:
+    """Mark every `running` analysis failed, as for models."""
+    with SessionLocal() as db:
+        ids = db.scalars(
+            update(Analysis)
+            .where(Analysis.status == "running")
+            .values(status="failed", error=RESTARTED, finished_at=func.now())
+            .returning(Analysis.id)
         ).all()
         db.commit()
     return list(ids)
@@ -97,6 +129,30 @@ def claim_model() -> dict[str, Any] | None:
         row = db.execute(CLAIM_SQL).mappings().first()
         db.commit()
     return dict(row) if row is not None else None
+
+
+def claim_analysis() -> dict[str, Any] | None:
+    """Atomically move the oldest queued analysis to `running` and return its row."""
+    with SessionLocal() as db:
+        row = db.execute(CLAIM_ANALYSIS_SQL).mappings().first()
+        db.commit()
+    return dict(row) if row is not None else None
+
+
+def finish_analysis(
+    analysis_id: uuid.UUID,
+    status: str,
+    error: str | None = None,
+    result: dict[str, Any] | None = None,
+) -> None:
+    """Final status, as `finish_model`."""
+    with SessionLocal() as db:
+        db.execute(
+            update(Analysis)
+            .where(Analysis.id == analysis_id, Analysis.status == "running")
+            .values(status=status, error=error, result=result, finished_at=func.now())
+        )
+        db.commit()
 
 
 def finish_model(model_id: uuid.UUID, status: str, error: str | None = None) -> None:
@@ -255,6 +311,24 @@ def _train(model: Mapping[str, Any], data_dir: Path, out_dir: Path) -> None:
     record_output(model["id"], *result)
 
 
+@contextmanager
+def _log_to(path: Path) -> Iterator[None]:
+    """Copy the app's INFO logs to `path` while the block runs."""
+    handler = logging.FileHandler(path)
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    handler.setLevel(logging.INFO)
+    app_logger = logging.getLogger("app")
+    if app_logger.getEffectiveLevel() > logging.INFO:  # e.g. imported from a script
+        app_logger.setLevel(logging.INFO)
+    root = logging.getLogger()
+    root.addHandler(handler)
+    try:
+        yield
+    finally:
+        root.removeHandler(handler)
+        handler.close()
+
+
 def execute_model(model: Mapping[str, Any], data_dir: Path | None = None) -> str:
     """Train a claimed model and set its final status; returns that status.
     KeyboardInterrupt fails the model with "worker stopped" and is re-raised."""
@@ -266,31 +340,20 @@ def execute_model(model: Mapping[str, Any], data_dir: Path | None = None) -> str
         db.execute(update(Model).where(Model.id == model_id).values(output_dir=str(out_dir)))
         db.commit()
 
-    handler = logging.FileHandler(out_dir / "train.log")
-    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
-    handler.setLevel(logging.INFO)
-    app_logger = logging.getLogger("app")
-    if app_logger.getEffectiveLevel() > logging.INFO:  # e.g. imported from a script
-        app_logger.setLevel(logging.INFO)
-    root = logging.getLogger()
-    root.addHandler(handler)
-    try:
-        _train(model, data_dir, out_dir)
-    except KeyboardInterrupt:
-        log.warning("model %s: %s", model_id, STOPPED)
-        finish_model(model_id, "failed", STOPPED)
-        raise
-    except Exception:
-        tb = traceback.format_exc()
-        log.error("model %s failed:\n%s", model_id, tb)
-        finish_model(model_id, "failed", tb[-ERROR_CHARS:])
-        return "failed"
-    else:
+    with _log_to(out_dir / "train.log"):
+        try:
+            _train(model, data_dir, out_dir)
+        except KeyboardInterrupt:
+            log.warning("model %s: %s", model_id, STOPPED)
+            finish_model(model_id, "failed", STOPPED)
+            raise
+        except Exception:
+            tb = traceback.format_exc()
+            log.error("model %s failed:\n%s", model_id, tb)
+            finish_model(model_id, "failed", tb[-ERROR_CHARS:])
+            return "failed"
         log.info("model %s succeeded", model_id)
         return "succeeded"
-    finally:
-        root.removeHandler(handler)
-        handler.close()
 
 
 def process_next_model(data_dir: Path | None = None) -> uuid.UUID | None:
@@ -300,6 +363,126 @@ def process_next_model(data_dir: Path | None = None) -> uuid.UUID | None:
         return None
     execute_model(model, data_dir)
     return model["id"]
+
+
+# --- one analysis -----------------------------------------------------------------------
+
+
+def analysis_clouds(analysis_id: uuid.UUID) -> dict[str, list[tuple[int, Path]]]:
+    """Per side, (seed, embedding path) of each model, in the order the analysis lists them
+    (by seed). Raises when a model has no embedding or more than one."""
+    with SessionLocal() as db:
+        rows = db.execute(
+            select(
+                AnalysisModel.side,
+                AnalysisModel.seed,
+                AnalysisModel.model_id,
+                ModelOutput.embedding_path,
+            )
+            .outerjoin(ModelOutput, ModelOutput.model_id == AnalysisModel.model_id)
+            .where(AnalysisModel.analysis_id == analysis_id)
+            .order_by(AnalysisModel.side, AnalysisModel.seed, AnalysisModel.model_id)
+        ).all()
+    paths: dict[tuple[str, int, uuid.UUID], set[str]] = defaultdict(set)
+    for side, seed, model_id, path in rows:
+        paths[side, seed, model_id].update([path] if path else [])
+    out: dict[str, list[tuple[int, Path]]] = {"A": [], "B": []}
+    for (side, seed, model_id), found in paths.items():
+        if len(found) != 1:
+            raise ValueError(
+                f"Model {model_id} ({side}, seed {seed}) has {len(found)} embeddings; an "
+                "analysis needs exactly one per model."
+            )
+        out[side].append((seed, Path(found.pop())))
+    return out
+
+
+def _analyse(analysis: Mapping[str, Any], out_dir: Path) -> dict[str, Any]:
+    params = AnalysisParams.model_validate(analysis["params"])
+    metric = analysis["metric"]
+    sides = analysis_clouds(analysis["id"])
+    settings = get_settings()
+    log.info(
+        "analysis %s: %s (%d models) vs %s (%d models), %s metric",
+        analysis["id"],
+        analysis["label_a"],
+        len(sides["A"]),
+        analysis["label_b"],
+        len(sides["B"]),
+        metric,
+    )
+    clouds = {
+        side: [compare.load_cloud(p, params.max_points or None, params.seed) for _, p in found]
+        for side, found in sides.items()
+    }
+    result = compare.compare(
+        clouds["A"],
+        clouds["B"],
+        compare.Settings(
+            metric=metric,
+            normalize=params.normalize,
+            n_quantile=params.n_quantile,
+            n_permutations=params.n_permutations,
+            min_cluster_size=params.min_cluster_size,
+            min_samples=params.min_samples,
+            seed=params.seed,
+            memory_bytes=int(settings.analysis_memory_gb * 2**30),
+            max_workers=settings.analysis_threads or os.cpu_count() or 1,
+        ),
+    )
+    seeds = [seed for side in ("A", "B") for seed, _ in sides[side]]
+    np.savez(out_dir / "result.npz", **result.arrays(), seeds=np.asarray(seeds))
+    log.info(
+        "between %.6g, within %s, ratio %s, p %s",
+        result.between,
+        _fmt(result.within, ".6g"),
+        _fmt(result.ratio, ".3f"),
+        _fmt(result.p_value, ".4g"),
+    )
+    return result.summary() | {"metric": metric, "seeds": seeds}
+
+
+def _fmt(value: float | None, spec: str) -> str:
+    return "n/a" if value is None else format(value, spec)
+
+
+def execute_analysis(analysis: Mapping[str, Any], data_dir: Path | None = None) -> str:
+    """Run a claimed analysis and set its final status; returns that status.
+    KeyboardInterrupt fails it with "worker stopped" and is re-raised."""
+    data_dir = data_dir or get_settings().data_dir
+    analysis_id = analysis["id"]
+    out_dir = data_dir / "analyses" / str(analysis_id)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    with SessionLocal() as db:
+        db.execute(
+            update(Analysis).where(Analysis.id == analysis_id).values(output_dir=str(out_dir))
+        )
+        db.commit()
+
+    with _log_to(out_dir / "analysis.log"):
+        try:
+            result = _analyse(analysis, out_dir)
+        except KeyboardInterrupt:
+            log.warning("analysis %s: %s", analysis_id, STOPPED)
+            finish_analysis(analysis_id, "failed", STOPPED)
+            raise
+        except Exception:
+            tb = traceback.format_exc()
+            log.error("analysis %s failed:\n%s", analysis_id, tb)
+            finish_analysis(analysis_id, "failed", tb[-ERROR_CHARS:])
+            return "failed"
+        finish_analysis(analysis_id, "succeeded", result=result)
+        log.info("analysis %s succeeded", analysis_id)
+        return "succeeded"
+
+
+def process_next_analysis(data_dir: Path | None = None) -> uuid.UUID | None:
+    """Claim and run the oldest queued analysis; None if there was none."""
+    analysis = claim_analysis()
+    if analysis is None:
+        return None
+    execute_analysis(analysis, data_dir)
+    return analysis["id"]
 
 
 # --- loop -------------------------------------------------------------------------------
@@ -348,23 +531,33 @@ def main() -> None:
     )
     for model_id in fail_interrupted_models():
         log.warning("model %s was left running: marked failed (%s)", model_id, RESTARTED)
+    for analysis_id in fail_interrupted_analyses():
+        log.warning("analysis %s was left running: marked failed (%s)", analysis_id, RESTARTED)
 
     beat = HeartbeatThread(worker_id)
     beat.start()
-    current: uuid.UUID | None = None
+    # What was claimed and is not yet handed to its execute_* function, with how to fail it.
+    current: tuple[Any, uuid.UUID] | None = None
     try:
         while True:
             model = claim_model()
-            if model is None:
-                time.sleep(POLL_S)
+            if model is not None:
+                current = (finish_model, model["id"])
+                execute_model(model)
+                current = None
                 continue
-            current = model["id"]
-            execute_model(model)
-            current = None
+            analysis = claim_analysis()
+            if analysis is not None:
+                current = (finish_analysis, analysis["id"])
+                execute_analysis(analysis)
+                current = None
+                continue
+            time.sleep(POLL_S)
     except KeyboardInterrupt:
         log.info("worker stopping")
-        if current is not None:  # interrupted between claim and execute_model's handler
-            finish_model(current, "failed", STOPPED)
+        if current is not None:  # interrupted between claim and execute's handler
+            finish, current_id = current
+            finish(current_id, "failed", STOPPED)
     finally:
         beat.stopped.set()
         beat.join(timeout=5)

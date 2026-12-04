@@ -76,6 +76,11 @@ class ModelUse(BaseModel):
 class ModelSummary(BaseModel):
     id: uuid.UUID
     key: str
+    # Models with the same data_key saw the same data; with the same config_key they were
+    # trained with the same mode and params but for the seed. Both match: seeds of one model.
+    data_key: str
+    config_key: str
+    n_embeddings: int  # one, or one per session of a multi-session model
     mode: Mode
     params: dict[str, Any]
     status: Status

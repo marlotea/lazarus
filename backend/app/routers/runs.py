@@ -21,7 +21,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.data.spec import ResolvedDataset, model_key, training_problem
+from app.data.spec import MultiSession, ResolvedDataset, model_key, sha256_json, training_problem
 from app.db import get_db
 from app.deps import get_workspace_id
 from app.models import Dataset, Model, ModelOutput, RunModel
@@ -391,10 +391,29 @@ def _models(
     return [_summary(m, uses[m.id]) for m in models]
 
 
+COMPUTED = ("data_key", "config_key", "n_embeddings", "sources", "uses")
+
+
+def config_key(mode: str, params: dict[str, Any]) -> str:
+    """The config without its seed: equal for the seeds of one config."""
+    return sha256_json({"mode": mode, "params": {k: v for k, v in params.items() if k != "seed"}})
+
+
+def n_embeddings(dataset: ResolvedDataset) -> int:
+    """A multi-session model embeds each session on its own; any other model has one."""
+    if isinstance(dataset.merge, MultiSession):
+        return len({s.eid for s in dataset.sources})
+    return 1
+
+
 def _summary(m: Model, uses: list[ModelUse]) -> ModelSummary:
+    dataset = ResolvedDataset.model_validate(m.dataset_snapshot)
     return ModelSummary(
-        **{f: getattr(m, f) for f in ModelSummary.model_fields if f not in ("sources", "uses")},
-        sources=sources_of(ResolvedDataset.model_validate(m.dataset_snapshot)),
+        **{f: getattr(m, f) for f in ModelSummary.model_fields if f not in COMPUTED},
+        data_key=dataset.key,
+        config_key=config_key(m.mode, m.params),
+        n_embeddings=n_embeddings(dataset),
+        sources=sources_of(dataset),
         uses=uses,
     )
 

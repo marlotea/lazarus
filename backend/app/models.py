@@ -236,6 +236,48 @@ class RunModel(Base):
     reused: Mapped[bool] = mapped_column(Boolean)
 
 
+class Analysis(Base):
+    """A stratified Wasserstein comparison of two sets of trained models, A and B."""
+
+    __tablename__ = "analyses"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    workspace_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("workspaces.id"))
+    experiment_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("experiments.id", ondelete="CASCADE")
+    )
+    reference_analysis_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("analyses.id", ondelete="SET NULL")
+    )
+    name: Mapped[str] = mapped_column(Text)
+    key: Mapped[str] = mapped_column(Text)
+    label_a: Mapped[str] = mapped_column(Text)
+    label_b: Mapped[str] = mapped_column(Text)
+    params: Mapped[dict[str, Any]] = mapped_column(JSONB)  # AnalysisParams
+    metric: Mapped[str] = mapped_column(Text)  # Geodesic | Euclidean
+    warnings: Mapped[list[str]] = mapped_column(JSONB, server_default=text("'[]'::jsonb"))
+    status: Mapped[str] = mapped_column(Text, server_default=text("'queued'"))
+    error: Mapped[str | None] = mapped_column(Text)
+    output_dir: Mapped[str | None] = mapped_column(Text)
+    result: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=NOW)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AnalysisModel(Base):
+    __tablename__ = "analysis_models"
+
+    analysis_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("analyses.id", ondelete="CASCADE"), primary_key=True
+    )
+    model_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("models.id"), primary_key=True
+    )
+    side: Mapped[str] = mapped_column(Text)  # 'A' | 'B'
+    seed: Mapped[int] = mapped_column(BigInteger)
+
+
 class WorkerHeartbeat(Base):
     __tablename__ = "worker_heartbeats"
 
