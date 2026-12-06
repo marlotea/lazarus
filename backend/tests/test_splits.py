@@ -58,12 +58,12 @@ def test_valid_trial_ids_drops_any_nan_event():
     assert valid_trial_ids(trials).tolist() == [0, 4]
 
 
-def test_load_valid_trials_fake(monkeypatch):
+def test_load_session_trials_fake(monkeypatch):
     monkeypatch.setattr(splits, "get_settings", lambda: type("S", (), {"ibl_fake": True})())
     s = fake_sessions()[0]
     trials = splits.load_session_trials(s.eid)
     assert trials.n_trials == s.n_trials
-    ids = splits.load_valid_trials(str(s.eid))
+    ids = splits.load_session_trials(str(s.eid)).valid_ids
     assert ids.tolist() == fake_valid_trials(s.eid)  # deterministic
     assert 0.9 * s.n_trials < len(ids) < s.n_trials  # a few trials are invalid
     assert ids.min() >= 0 and ids.max() < s.n_trials and np.all(np.diff(ids) > 0)

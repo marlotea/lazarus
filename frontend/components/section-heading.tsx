@@ -1,4 +1,3 @@
-/** Numbered section heading: a dark circle with the number, then a 17px semibold title. */
 export function SectionHeading({
   n,
   id,

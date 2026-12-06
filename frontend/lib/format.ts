@@ -15,18 +15,23 @@ export function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
 
-type Counts = { item_count: number; session_count: number; run_count: number };
+type Counts = { dataset_count: number; model_count: number };
 
-/** List row: `6 items · 3 runs`. */
-export function itemsAndRuns(e: Counts): string {
-  return `${plural(e.item_count, "item")} · ${plural(e.run_count, "run")}`;
+/** List row: `3 datasets · 8 models`. */
+export function datasetsAndModels(e: Counts): string {
+  return `${plural(e.dataset_count, "dataset")} · ${plural(e.model_count, "model")}`;
 }
 
-/** Experiment header: `Created Nov 4, 2026 · 6 items in 3 sessions · 3 runs`. */
+/** Experiment header: `Created Nov 4, 2026 · 3 datasets · 8 models`. */
 export function experimentMeta(e: Counts & { created_at: string }): string {
-  return [
-    `Created ${formatDate(e.created_at)}`,
-    `${plural(e.item_count, "item")} in ${plural(e.session_count, "session")}`,
-    plural(e.run_count, "run"),
-  ].join(" · ");
+  return `Created ${formatDate(e.created_at)} · ${datasetsAndModels(e)}`;
+}
+
+/** `45 s`, `3 min 05 s`, `2 h 10 min`. */
+export function formatDuration(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `${s} s`;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  if (s < 3600) return `${Math.floor(s / 60)} min ${pad(s % 60)} s`;
+  return `${Math.floor(s / 3600)} h ${pad(Math.floor((s % 3600) / 60))} min`;
 }

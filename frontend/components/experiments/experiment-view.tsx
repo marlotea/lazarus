@@ -5,10 +5,12 @@ import { useQuery } from "@tanstack/react-query";
 import { Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { CebraSection } from "@/components/cebra/CebraSection";
+import { AnalysesSection } from "@/components/analyses/analyses-section";
+import { ComparisonsSection } from "@/components/comparisons/comparisons-section";
 import { DataSection } from "@/components/data/data-section";
 import { ErrorState } from "@/components/error-state";
 import { ExperimentDialog } from "@/components/experiments/experiment-dialog";
+import { ModelsSection } from "@/components/models/models-section";
 import { ApiError, api, queryKeys } from "@/lib/api";
 import { experimentMeta } from "@/lib/format";
 
@@ -107,7 +109,11 @@ export function ExperimentView({ id }: { id: string }) {
 
       <DataSection experimentId={exp.id} />
 
-      <CebraSection experiment={exp} />
+      <ComparisonsSection experimentId={exp.id} />
+
+      <ModelsSection experimentId={exp.id} />
+
+      <AnalysesSection experimentId={exp.id} />
     </div>
   );
 }

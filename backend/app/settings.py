@@ -20,6 +20,9 @@ class Settings(BaseSettings):
     one_base_url: str = "https://openalyx.internationalbrainlab.org"
     one_cache_dir: Path = Path("~/448-data/ONE")
     ibl_fake: bool = False
+    # Analyses: memory the worker may use for transports at once, and threads (0: every core).
+    analysis_memory_gb: float = 8.0
+    analysis_threads: int = 0
     cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:3000"]
 
     @field_validator("data_dir", "one_cache_dir", mode="after")

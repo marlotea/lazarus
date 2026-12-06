@@ -70,11 +70,6 @@ def load_session_trials(eid: uuid.UUID | str) -> SessionTrials:
     return SessionTrials(n_trials, valid_trial_ids(trials))
 
 
-def load_valid_trials(eid: uuid.UUID | str) -> np.ndarray:
-    """Sorted indices of the session's valid trials (see `load_session_trials`)."""
-    return load_session_trials(eid).valid_ids
-
-
 def make_split(
     valid_ids: np.ndarray | list[int], seed: int, ratio: float = 0.5
 ) -> tuple[np.ndarray, np.ndarray]:
