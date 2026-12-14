@@ -74,7 +74,7 @@ class Dispatcher:
         job.write_job(local, model, names)
         paths = JobPaths(s.arc_dir, model_id)
         script = slurm.batch_script(
-            paths, s.arc_account, s.arc_sbatch_args, s.arc_setup, s.arc_python_cmd
+            paths, s.arc_job_account, s.arc_job_args, s.arc_setup, s.arc_python_cmd
         )
         (local / "submit.sh").write_text(script)
         return local, paths

@@ -55,6 +55,7 @@ def settings(tmp_path: Path, dry_run: bool) -> Settings:
         arc_dry_run=dry_run,
         arc_account="st-test-1",
         arc_remote_dir="/scratch/st-test-1/lazarus",
+        arc_gpus=0,
     )
 
 
@@ -155,6 +156,13 @@ def test_batch_script_and_sacct_parsing():
     assert slurm.job_id("98765;sockeye\n") == "98765"
     with pytest.raises(RuntimeError):
         slurm.job_id("sbatch: error: invalid account")
+
+
+def test_gpu_jobs_use_the_gpu_account():
+    s = Settings(arc_account="st-x-1")
+    assert (s.arc_job_account, s.arc_job_args.split()[-1]) == ("st-x-1-gpu", "--gpus-per-node=1")
+    cpu = Settings(arc_account="st-x-1", arc_gpus=0)
+    assert cpu.arc_job_account == "st-x-1" and "gpus" not in cpu.arc_job_args
 
 
 def test_ssh_never_prompts(monkeypatch):

@@ -33,6 +33,9 @@ class Settings(BaseSettings):
     arc_setup: str = ""
     arc_python: str = ""  # default: /arc/project/<arc_account>/lazarus/venv/bin/python
     arc_sbatch_args: str = "--time=02:00:00 --cpus-per-task=4 --mem=16G"
+    # GPUs per job; with any, jobs charge the allocation's GPU account (<arc_account>-gpu).
+    arc_gpus: int = 1
+    arc_gpu_account: str = ""
     arc_poll_s: float = 30.0
 
     @field_validator("data_dir", "one_cache_dir", mode="after")
@@ -50,6 +53,17 @@ class Settings(BaseSettings):
     @property
     def arc_dir(self) -> str:
         return self.arc_remote_dir or f"/scratch/{self.arc_account}/lazarus"
+
+    @property
+    def arc_job_account(self) -> str:
+        if self.arc_gpus > 0:
+            return self.arc_gpu_account or f"{self.arc_account}-gpu"
+        return self.arc_account
+
+    @property
+    def arc_job_args(self) -> str:
+        gpus = f" --gpus-per-node={self.arc_gpus}" if self.arc_gpus > 0 else ""
+        return self.arc_sbatch_args + gpus
 
     @property
     def arc_python_cmd(self) -> str:

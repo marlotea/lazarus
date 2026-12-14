@@ -97,9 +97,13 @@ ARC_DRY_RUN=1                             # 0 to really submit
 ```
 
 Optional: `ARC_REMOTE_DIR` (default `/scratch/<ARC_ACCOUNT>/lazarus`), `ARC_PYTHON` (default
-`/arc/project/<ARC_ACCOUNT>/lazarus/venv/bin/python`), `ARC_POLL_S` (default 30). Jobs run on CPU
-by default. For a GPU, add Sockeye's GPU options to `ARC_SBATCH_ARGS` (for example `--gpus=1`, and
-`--account=st-mmadha01-1-gpu` if your allocation has a separate GPU account; check ARC's docs).
+`/arc/project/<ARC_ACCOUNT>/lazarus/venv/bin/python`), `ARC_POLL_S` (default 30).
+
+Jobs request one GPU by default (`ARC_GPUS=1`, which adds `--gpus-per-node=1`). They are charged
+to the allocation's GPU account, `<ARC_ACCOUNT>-gpu` (`st-mmadha01-1-gpu`); set `ARC_GPU_ACCOUNT`
+if yours is named differently. `ARC_GPUS=0` runs on CPU under `ARC_ACCOUNT`. CEBRA uses the GPU
+when the job has one. The GPU account name and option come from ARC's usual setup: check them
+against ARC's docs, or with `sacctmgr show assoc user=$USER` on Sockeye.
 
 ## Running it
 
