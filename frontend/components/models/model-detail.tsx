@@ -151,6 +151,8 @@ function ModelBody({
       <PanelSection title="Training">
         <Pairs
           rows={[
+            ["Trains on", m.target === "arc" ? "UBC ARC (Sockeye)" : "This computer"],
+            ...(m.slurm_job_id ? [["Slurm job", m.slurm_job_id] as [string, string]] : []),
             ["Created", formatDateTime(m.created_at)],
             ["Started", m.started_at ? formatDateTime(m.started_at) : "—"],
             ["Finished", m.finished_at ? formatDateTime(m.finished_at) : "—"],

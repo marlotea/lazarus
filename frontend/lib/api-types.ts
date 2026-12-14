@@ -995,6 +995,13 @@ export interface components {
              * @enum {string}
              */
             status: "queued" | "running" | "succeeded" | "failed";
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "local" | "arc";
+            /** Slurm Job Id */
+            slurm_job_id: string | null;
             /** Error */
             error: string | null;
             /** Final Loss */
@@ -1069,6 +1076,13 @@ export interface components {
              * @enum {string}
              */
             status: "queued" | "running" | "succeeded" | "failed";
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "local" | "arc";
+            /** Slurm Job Id */
+            slurm_job_id: string | null;
             /** Error */
             error: string | null;
             /** Final Loss */
@@ -1276,6 +1290,12 @@ export interface components {
              * @default 1
              */
             n_seeds: number;
+            /**
+             * Target
+             * @default local
+             * @enum {string}
+             */
+            target: "local" | "arc";
             /** Name */
             name: string;
         };
@@ -1416,6 +1436,12 @@ export interface components {
              * @default 1
              */
             n_seeds: number;
+            /**
+             * Target
+             * @default local
+             * @enum {string}
+             */
+            target: "local" | "arc";
         };
         /**
          * TrialSplitOp

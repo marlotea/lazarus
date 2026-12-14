@@ -16,6 +16,7 @@ import {
   FormMessage,
 } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
   CebraConfigSections,
   FormSection,
@@ -71,9 +72,23 @@ type FormValues = {
   name: string;
   /** Text, as typed. */
   n_seeds: string;
+  target: Target;
   mode: Mode;
   params: Record<string, FieldValue>;
 };
+
+type Target = TrainRequest["target"] & string;
+
+const TARGETS: { value: Target; label: string; hint: string }[] = [
+  { value: "local", label: "This computer", hint: "The local worker trains the models." },
+  {
+    value: "arc",
+    label: "UBC ARC",
+    hint:
+      "Slurm jobs on Sockeye, submitted by the ARC dispatcher (make arc). Data is " +
+      "preprocessed here first. In a dry run nothing is submitted.",
+  },
+];
 
 
 /** Side panel to queue one config over several datasets as one run. */
@@ -156,6 +171,7 @@ function TrainForm({
     dataset_ids: [],
     name: nextRunName("time", runNames),
     n_seeds: "1",
+    target: "local",
     mode: "time",
     params: allModeParams(modeSchemas),
   }));
@@ -179,8 +195,10 @@ function TrainForm({
     mode?: Mode;
     dataset_ids?: string[];
     n_seeds?: string;
+    target?: Target;
     params?: Record<string, unknown>;
   }): TrainRequest => ({
+    target: v.target ?? "local",
     mode: v.mode ?? "time",
     dataset_ids: v.dataset_ids ?? [],
     n_seeds: validateSeeds(v.n_seeds ?? "", 1) === true ? Number(v.n_seeds) : 1,
@@ -228,6 +246,7 @@ function TrainForm({
         const known =
           field === "name" ||
           field === "n_seeds" ||
+          field === "target" ||
           field === "dataset_ids" ||
           field === "mode" ||
           (field?.startsWith("params.") && modeProps.some(([k]) => `params.${k}` === field));
@@ -377,6 +396,36 @@ function TrainForm({
                     <FormDescription className="text-xs">
                       One model per seed, from the config&apos;s seed up. Analyses need 2 or
                       more to measure seed noise.
+                    </FormDescription>
+                    <FormMessage className="text-xs" />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name="target"
+                render={({ field }) => (
+                  <FormItem className="content-start gap-1.5 sm:col-span-2">
+                    <FormLabel>Train on</FormLabel>
+                    <FormControl>
+                      <ToggleGroup
+                        type="single"
+                        variant="outline"
+                        size="sm"
+                        spacing={0}
+                        value={field.value}
+                        onValueChange={(v) => v && field.onChange(v as Target)}
+                        data-testid="train-target"
+                      >
+                        {TARGETS.map((t) => (
+                          <ToggleGroupItem key={t.value} value={t.value} className="px-3">
+                            {t.label}
+                          </ToggleGroupItem>
+                        ))}
+                      </ToggleGroup>
+                    </FormControl>
+                    <FormDescription className="text-xs">
+                      {TARGETS.find((t) => t.value === field.value)?.hint}
                     </FormDescription>
                     <FormMessage className="text-xs" />
                   </FormItem>
