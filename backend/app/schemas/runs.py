@@ -11,6 +11,7 @@ from app.schemas.datasets import SourceInfo
 
 RunName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 Status = Literal["queued", "running", "succeeded", "failed"]
+Target = Literal["local", "arc"]
 
 
 class TrainRequest(BaseModel):
@@ -23,6 +24,8 @@ class TrainRequest(BaseModel):
     params: dict[str, Any] = Field(default_factory=dict)
     # Seeds params.seed, params.seed + 1, ...: one model each, for comparing seeds.
     n_seeds: int = Field(1, ge=1, le=20)
+    # Where the models it queues train: this machine (app.worker) or UBC ARC (app.arc).
+    target: Target = "local"
 
 
 class RunCreate(TrainRequest):
@@ -84,6 +87,8 @@ class ModelSummary(BaseModel):
     mode: Mode
     params: dict[str, Any]
     status: Status
+    target: Target
+    slurm_job_id: str | None
     error: str | None
     final_loss: float | None
     created_at: datetime

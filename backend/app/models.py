@@ -183,6 +183,8 @@ class Model(Base):
     params: Mapped[dict[str, Any]] = mapped_column(JSONB)
     dataset_snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB)  # ResolvedDataset
     status: Mapped[str] = mapped_column(Text, server_default=text("'queued'"))
+    target: Mapped[str] = mapped_column(Text, server_default=text("'local'"))  # local | arc
+    slurm_job_id: Mapped[str | None] = mapped_column(Text)
     error: Mapped[str | None] = mapped_column(Text)
     output_dir: Mapped[str | None] = mapped_column(Text)
     model_path: Mapped[str | None] = mapped_column(Text)

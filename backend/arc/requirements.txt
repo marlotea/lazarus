@@ -1,0 +1,9 @@
+# What `python -m app.arc.job` needs on Sockeye (versions as in uv.lock). Install into
+# /arc/project/<alloc>/lazarus/venv; see docs/arc.md.
+cebra==0.6.1
+torch==2.15.0
+numpy==2.4.6
+scipy==1.17.1
+scikit-learn==1.9.1
+pydantic==2.14.3
+pydantic-settings==2.16.3

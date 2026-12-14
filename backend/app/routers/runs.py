@@ -232,7 +232,9 @@ def plan_run(
     return RunPlan(models=models, new=reused.count(False), reused=reused.count(True))
 
 
-def _queue_model(db: Session, workspace_id: uuid.UUID, mode: str, plan: _Plan, e: _Entry):
+def _queue_model(
+    db: Session, workspace_id: uuid.UUID, mode: str, target: str, plan: _Plan, e: _Entry
+):
     """The id of the model for `e`, inserted or queued again if needed; and whether it was
     already there to reuse."""
     m = plan.existing.get(e.key)
@@ -242,7 +244,14 @@ def _queue_model(db: Session, workspace_id: uuid.UUID, mode: str, plan: _Plan, e
         db.execute(
             update(Model)
             .where(Model.id == m.id)
-            .values(status="queued", error=None, started_at=None, finished_at=None)
+            .values(
+                status="queued",
+                target=target,
+                slurm_job_id=None,
+                error=None,
+                started_at=None,
+                finished_at=None,
+            )
         )
         return m.id, False
     stmt = (
@@ -254,6 +263,7 @@ def _queue_model(db: Session, workspace_id: uuid.UUID, mode: str, plan: _Plan, e
             params=e.params,
             dataset_snapshot=e.unit.model_dump(mode="json"),
             status="queued",
+            target=target,
         )
         .on_conflict_do_nothing(index_elements=[Model.workspace_id, Model.key])
         .returning(Model.id)
@@ -282,6 +292,7 @@ def insert_run(
     name: str,
     mode: str,
     plan: _Plan,
+    target: str = "local",
 ) -> tuple[RunRow, list[uuid.UUID]]:
     """The run and one `run_models` row per entry of the plan, queueing the models the
     workspace lacks; returns the run and each entry's model id. Not committed."""
@@ -293,7 +304,7 @@ def insert_run(
         if e.key in ids:
             model_id, reused = ids[e.key], True
         else:
-            model_id, reused = _queue_model(db, workspace_id, mode, plan, e)
+            model_id, reused = _queue_model(db, workspace_id, mode, target, plan, e)
             ids[e.key] = model_id
         db.add(RunModel(run_id=run.id, model_id=model_id, dataset_id=e.dataset_id, reused=reused))
     db.flush()
@@ -321,7 +332,7 @@ def create_run(
             status.HTTP_409_CONFLICT, "duplicate_name", ["body", "name"], DUPLICATE_NAME
         )
     plan = _plan(db, workspace_id, experiment_id, body)
-    run, _ = insert_run(db, workspace_id, experiment_id, body.name, body.mode, plan)
+    run, _ = insert_run(db, workspace_id, experiment_id, body.name, body.mode, plan, body.target)
     try:
         db.commit()
     except IntegrityError as exc:  # a concurrent request took the name

@@ -24,6 +24,16 @@ class Settings(BaseSettings):
     analysis_memory_gb: float = 8.0
     analysis_threads: int = 0
     cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:3000"]
+    # UBC ARC Sockeye (app.arc). Nothing is submitted while arc_dry_run is true.
+    arc_dry_run: bool = True
+    arc_host: str = "sockeye"  # an ssh alias from ~/.ssh/config (user, key, ControlMaster)
+    arc_account: str = ""  # Slurm allocation, e.g. st-<pi>-1
+    arc_remote_dir: str = ""  # default: /scratch/<arc_account>/lazarus
+    # Run before the job's Python, e.g. "module load gcc python/3.11"
+    arc_setup: str = ""
+    arc_python: str = ""  # default: /arc/project/<arc_account>/lazarus/venv/bin/python
+    arc_sbatch_args: str = "--time=02:00:00 --cpus-per-task=4 --mem=16G"
+    arc_poll_s: float = 30.0
 
     @field_validator("data_dir", "one_cache_dir", mode="after")
     @classmethod
@@ -36,6 +46,15 @@ class Settings(BaseSettings):
         if isinstance(v, str):
             return [o.strip() for o in v.split(",") if o.strip()]
         return v
+
+    @property
+    def arc_dir(self) -> str:
+        return self.arc_remote_dir or f"/scratch/{self.arc_account}/lazarus"
+
+    @property
+    def arc_python_cmd(self) -> str:
+        # The venv lives in project storage: scratch is purged.
+        return self.arc_python or f"/arc/project/{self.arc_account}/lazarus/venv/bin/python"
 
 
 @lru_cache
