@@ -26,7 +26,7 @@ const src = (subject: string, region: string, eid = `e-${subject}`): SourceInfo 
 
 describe("operation registry", () => {
   it("has one entry per member of the union", () => {
-    expect(OP_KINDS).toEqual(["subset", "merge", "split:trials", "split:attribute"]);
+    expect(OP_KINDS).toEqual(["subset", "phase", "merge", "split:trials", "split:attribute"]);
     for (const k of OP_KINDS) expect(opKind(OPS[k].initial())).toBe(k);
   });
 
@@ -55,6 +55,13 @@ describe("operation registry", () => {
       "by session · 1 vs 2",
     );
     expect(opParts({ kind: "subset" })).toBe(1);
+
+    const move: Operation = { kind: "phase", phase: "move" };
+    expect([opLabel(move), describeOp(move), opParts(move)]).toEqual([
+      "Phase",
+      "first movement −100 → 200 ms",
+      1,
+    ]);
 
     const pseudo: Operation = { kind: "merge", method: "pseudo_population", seed: 5 };
     expect([opLabel(pseudo), describeOp(pseudo), opParts(pseudo)]).toEqual([

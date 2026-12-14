@@ -10,12 +10,14 @@ import type { Operation, SourceInfo, SubsetOp } from "@/lib/api";
 import {
   ATTRIBUTE_FIELDS,
   MERGE_METHODS,
+  PHASES,
   attributeValues,
   opKind,
   randomSeed,
   type AttributeField,
   type MergeMethod,
   type OpKind,
+  type Phase,
   type OpOf,
 } from "@/lib/ops";
 
@@ -29,6 +31,7 @@ type FormProps<K extends OpKind> = {
 /** The form of each operation kind, keyed like `OPS`. */
 const OP_FORMS: { [K in OpKind]: (props: FormProps<K>) => React.ReactNode } = {
   subset: SubsetForm,
+  phase: PhaseForm,
   merge: MergeForm,
   "split:trials": TrialSplitForm,
   "split:attribute": AttributeSplitForm,
@@ -162,6 +165,36 @@ function SeedField({
           <Shuffle aria-hidden />
         </Button>
       </div>
+    </div>
+  );
+}
+
+function PhaseForm({ op, onChange }: FormProps<"phase">) {
+  const phaseId = useId();
+  const phase = PHASES.find((p) => p.value === op.phase)!;
+  return (
+    <div className="grid gap-1.5" data-testid="phase-form">
+      <span id={phaseId} className="text-sm font-medium">
+        Phase
+      </span>
+      <ToggleGroup
+        type="single"
+        variant="outline"
+        size="sm"
+        spacing={0}
+        value={op.phase}
+        onValueChange={(v) => v && onChange({ kind: "phase", phase: v as Phase })}
+        aria-labelledby={phaseId}
+      >
+        {PHASES.map((p) => (
+          <ToggleGroupItem key={p.value} value={p.value} className="px-3">
+            {p.label}
+          </ToggleGroupItem>
+        ))}
+      </ToggleGroup>
+      <p className="text-zinc-500" data-testid="phase-hint">
+        {phase.window}, at the pool&apos;s bin size.
+      </p>
     </div>
   );
 }

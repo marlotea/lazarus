@@ -28,6 +28,7 @@ const ds = (id: string, parent_id: string | null = null): Dataset => ({
   split_id: null,
   split_group: null,
   created_at: "2026-11-18T12:00:00Z",
+  binning: { align_event: "stimOn_times", pre_s: 0.5, post_s: 1, bin_size_ms: 20 },
   summary: summary(),
   sources: [],
 });

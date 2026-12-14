@@ -821,7 +821,7 @@ export interface components {
             /** Parent Id */
             parent_id: string | null;
             /** Op */
-            op: components["schemas"]["SubsetOp"] | components["schemas"]["TrialSplitOp"] | components["schemas"]["AttributeSplitOp"] | components["schemas"]["PseudoPopulationMergeOp"] | components["schemas"]["MultiSessionMergeOp"];
+            op: components["schemas"]["SubsetOp"] | components["schemas"]["PhaseOp"] | components["schemas"]["TrialSplitOp"] | components["schemas"]["AttributeSplitOp"] | components["schemas"]["PseudoPopulationMergeOp"] | components["schemas"]["MultiSessionMergeOp"];
             /** Split Id */
             split_id: string | null;
             /** Split Group */
@@ -831,6 +831,7 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            binning: components["schemas"]["Binning"];
             summary: components["schemas"]["Summary"];
             /** Sources */
             sources: components["schemas"]["SourceInfo"][];
@@ -843,7 +844,7 @@ export interface components {
             /** Parent Id */
             parent_id?: string | null;
             /** Op */
-            op: components["schemas"]["SubsetOp"] | components["schemas"]["TrialSplitOp"] | components["schemas"]["AttributeSplitOp"] | components["schemas"]["PseudoPopulationMergeOp"] | components["schemas"]["MultiSessionMergeOp"];
+            op: components["schemas"]["SubsetOp"] | components["schemas"]["PhaseOp"] | components["schemas"]["TrialSplitOp"] | components["schemas"]["AttributeSplitOp"] | components["schemas"]["PseudoPopulationMergeOp"] | components["schemas"]["MultiSessionMergeOp"];
             /** Dataset Id */
             dataset_id?: string | null;
         };
@@ -862,7 +863,7 @@ export interface components {
             /** Parent Id */
             parent_id?: string | null;
             /** Op */
-            op: components["schemas"]["SubsetOp"] | components["schemas"]["TrialSplitOp"] | components["schemas"]["AttributeSplitOp"] | components["schemas"]["PseudoPopulationMergeOp"] | components["schemas"]["MultiSessionMergeOp"];
+            op: components["schemas"]["SubsetOp"] | components["schemas"]["PhaseOp"] | components["schemas"]["TrialSplitOp"] | components["schemas"]["AttributeSplitOp"] | components["schemas"]["PseudoPopulationMergeOp"] | components["schemas"]["MultiSessionMergeOp"];
         };
         /** Experiment */
         Experiment: {
@@ -1132,6 +1133,23 @@ export interface components {
              * @constant
              */
             method: "multi_session";
+        };
+        /**
+         * PhaseOp
+         * @description The parent's sources and trials, binned only in one task phase's window (`PHASES`)
+         *     instead of the pool's. The bin size stays the pool's.
+         */
+        PhaseOp: {
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "phase";
+            /**
+             * Phase
+             * @enum {string}
+             */
+            phase: "pre_stim" | "stim" | "move" | "feedback";
         };
         /** PlannedModel */
         PlannedModel: {

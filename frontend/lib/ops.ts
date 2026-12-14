@@ -6,15 +6,18 @@ import type {
   Merge,
   MergeOp,
   Operation,
+  PhaseOp,
   SourceInfo,
   SubsetOp,
   TrialSplitOp,
 } from "@/lib/api";
 import { plural } from "@/lib/format";
 
-export type OpKind = "subset" | "merge" | "split:trials" | "split:attribute";
+export type OpKind = "subset" | "phase" | "merge" | "split:trials" | "split:attribute";
 export type OpOf<K extends OpKind> = K extends "subset"
   ? SubsetOp
+  : K extends "phase"
+    ? PhaseOp
   : K extends "merge"
     ? MergeOp
     : K extends "split:trials"
@@ -23,6 +26,15 @@ export type OpOf<K extends OpKind> = K extends "subset"
 
 export type AttributeField = AttributeSplitOp["field"];
 export type MergeMethod = MergeOp["method"];
+export type Phase = PhaseOp["phase"];
+
+/** The task phases, with the window each cuts (the backend's `PHASES`). */
+export const PHASES: { value: Phase; label: string; window: string }[] = [
+  { value: "pre_stim", label: "Pre-stimulus", window: "stimulus onset −300 → 0 ms" },
+  { value: "stim", label: "Stimulus", window: "stimulus onset 0 → 300 ms" },
+  { value: "move", label: "Movement", window: "first movement −100 → 200 ms" },
+  { value: "feedback", label: "Feedback", window: "feedback 0 → 300 ms" },
+];
 
 type Entry<K extends OpKind> = {
   label: string;
@@ -62,6 +74,14 @@ export const OPS: { [K in OpKind]: Entry<K> } = {
       ]
         .filter(Boolean)
         .join(" · ") || "everything",
+    problem: () => null,
+  },
+  phase: {
+    label: "Phase",
+    hint: "the same sources and trials, binned only in one task phase's window.",
+    parts: 1,
+    initial: () => ({ kind: "phase", phase: "stim" }),
+    describe: (op) => PHASES.find((p) => p.value === op.phase)!.window,
     problem: () => null,
   },
   merge: {
