@@ -79,6 +79,7 @@ def _dataset_out(d: DatasetRow, r: ResolvedDataset) -> Dataset:
         split_id=d.split_id,
         split_group=d.split_group,
         created_at=d.created_at,
+        binning=r.binning,
         summary=r.summary(),
         sources=sources_of(r),
     )
@@ -149,12 +150,18 @@ def _check_op(op: Operation, parent: ResolvedDataset) -> None:
         ) from exc
 
 
-def _check_descendants(db: Session, experiment_id: uuid.UUID, edited: set[uuid.UUID]) -> None:
-    """422 when an edit leaves a dataset below `edited` with an operation its new parent
-    rejects (e.g. a merge that would now sit under a merge). Reads the unsaved edit."""
+def _check_descendants(
+    db: Session, experiment_id: uuid.UUID, edited: set[uuid.UUID] | None
+) -> None:
+    """422 when an edit leaves a dataset below `edited` (None: the pool, so every dataset)
+    with an operation its new parent rejects (e.g. a merge that would now sit under a merge,
+    or a phase window shorter than the pool's new bin). Reads the unsaved edit."""
     db.flush()
     root, datasets, resolved = resolve_or_409(db, experiment_id)
-    below = _descendants(datasets, edited) - edited
+    if edited is None:
+        below = {d.id for d in datasets}
+    else:
+        below = _descendants(datasets, edited) - edited
     for d in _tree_order(datasets):
         if d.id not in below:
             continue
@@ -252,6 +259,7 @@ def save_pool(
         setattr(pool, field, value)
     db.execute(delete(PoolItem).where(PoolItem.experiment_id == experiment_id))
     db.add_all(PoolItem(experiment_id=experiment_id, eid=e, region=r) for e, r in items)
+    _check_descendants(db, experiment_id, None)
     exp.updated_at = func.now()
     db.commit()
     return experiment_data(db, experiment_id)

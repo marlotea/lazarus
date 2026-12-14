@@ -27,6 +27,7 @@ from pydantic import (
 
 from app.data.spec import Group, MultiSession, PseudoPopulation, ResolvedDataset, Source
 from app.pipeline.splits import make_split
+from app.schemas.binning import PHASES, Phase
 from app.schemas.catalog import ItemRef
 
 Part = Group | None
@@ -171,6 +172,24 @@ class MultiSessionMergeOp(_MergeOp):
         return parent.model_copy(update={"merge": MultiSession(method="multi_session")})
 
 
+class PhaseOp(_Op):
+    """The parent's sources and trials, binned only in one task phase's window (`PHASES`)
+    instead of the pool's. The bin size stays the pool's."""
+
+    kind: Literal["phase"]
+    phase: Phase
+
+    def check(self, parent: ResolvedDataset) -> None:
+        w = PHASES[self.phase]
+        if (w.pre_s + w.post_s) * 1000 < parent.bin_size_ms:
+            raise OpNotApplicable(
+                f"The {self.phase} window is shorter than one {parent.bin_size_ms} ms bin"
+            )
+
+    def apply(self, parent: ResolvedDataset, part: Part, stored: Assignments) -> ResolvedDataset:
+        return parent.model_copy(update={"window": PHASES[self.phase]})
+
+
 AttributeField = Literal["subject", "session", "region"]
 
 ATTRIBUTES: dict[str, Callable[[Source], str]] = {
@@ -207,7 +226,7 @@ class AttributeSplitOp(_Op):
 
 def _tag(value: Any) -> str | None:
     """`kind`, refined by `by` for a split and `method` for a merge: one flat discriminator,
-    so the OpenAPI schema is a plain oneOf of the five models."""
+    so the OpenAPI schema is a plain oneOf of the six models."""
     get = value.get if isinstance(value, dict) else lambda k: getattr(value, k, None)
     kind = get("kind")
     if kind == "split":
@@ -219,6 +238,7 @@ def _tag(value: Any) -> str | None:
 
 Operation = Annotated[
     Annotated[SubsetOp, Tag("subset")]
+    | Annotated[PhaseOp, Tag("phase")]
     | Annotated[TrialSplitOp, Tag("split:trials")]
     | Annotated[AttributeSplitOp, Tag("split:attribute")]
     | Annotated[PseudoPopulationMergeOp, Tag("merge:pseudo_population")]

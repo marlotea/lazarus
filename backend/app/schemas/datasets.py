@@ -54,6 +54,7 @@ class Dataset(BaseModel):
     split_id: uuid.UUID | None  # both outputs of one split share it
     split_group: Group | None
     created_at: datetime
+    binning: Binning  # the pool's, or a phase's window at the pool's bin size
     summary: Summary
     sources: list[SourceInfo]
 

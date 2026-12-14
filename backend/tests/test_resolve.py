@@ -10,7 +10,7 @@ from app.data.ops import OPERATION, Assignment, OpNotApplicable
 from app.data.resolve import Node, pool_root, resolve, resolve_tree
 from app.data.spec import Source, canonical_json, model_key, training_problem
 from app.pipeline.splits import make_split
-from app.schemas.binning import Binning
+from app.schemas.binning import PHASES, Binning
 from app.schemas.cebra import PARAMS_BY_MODE
 
 E1, E2, E3 = (uuid.UUID(int=i) for i in (1, 2, 3))
@@ -111,6 +111,28 @@ def test_attribute_split_by_subject_and_session():
         op(kind="split", by="attribute", field="subject", a=["M1"], b=[])
     with pytest.raises(ValidationError):
         op(kind="merge")
+
+
+def test_phase_rebins_the_same_trials_in_its_window_only():
+    ca1 = op(kind="subset", regions=["CA1"])
+    by_phase = {
+        p: resolve(ROOT, [Node(None, ca1), Node(None, op(kind="phase", phase=p))]) for p in PHASES
+    }
+    for p, r in by_phase.items():
+        assert r.window == PHASES[p]
+        assert r.sources == resolve(ROOT, [Node(None, ca1)]).sources
+        assert r.bin_size_ms == ROOT.bin_size_ms
+    assert len({r.key for r in by_phase.values()}) == len(PHASES)
+    assert by_phase["move"].window.align_event == "firstMovement_times"
+    with pytest.raises(ValidationError):
+        op(kind="phase", phase="iti")
+
+
+def test_phase_window_must_hold_one_bin():
+    op(kind="phase", phase="stim").check(ROOT)
+    coarse = ROOT.model_copy(update={"bin_size_ms": 500})
+    with pytest.raises(OpNotApplicable, match="shorter than one 500 ms bin"):
+        op(kind="phase", phase="stim").check(coarse)
 
 
 def test_tree_applies_ancestors_in_order():

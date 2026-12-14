@@ -1,5 +1,5 @@
-"""Binning and window: the pool's defaults, which every dataset resolves with (a `binning`
-operation will override them per dataset). Spikes of good units (IBL label 1) only."""
+"""Binning and window: the pool's defaults, which every dataset resolves with unless a `phase`
+operation cuts it to one task phase. Spikes of good units (IBL label 1) only."""
 
 from __future__ import annotations
 
@@ -27,6 +27,18 @@ class Window(BaseModel):
     post_s: float = Field(
         1.0, ge=0, le=10, title="Window after (s)", description="Seconds after the event."
     )
+
+
+Phase = Literal["pre_stim", "stim", "move", "feedback"]
+
+# The task phases: each a window of the same length around one trial event, so embeddings of
+# different phases can be compared bin for bin.
+PHASES: dict[str, Window] = {
+    "pre_stim": Window(align_event="stimOn_times", pre_s=0.3, post_s=0.0),
+    "stim": Window(align_event="stimOn_times", pre_s=0.0, post_s=0.3),
+    "move": Window(align_event="firstMovement_times", pre_s=0.1, post_s=0.2),
+    "feedback": Window(align_event="feedback_times", pre_s=0.0, post_s=0.3),
+}
 
 
 class Binning(Window):

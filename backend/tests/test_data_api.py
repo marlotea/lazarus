@@ -121,6 +121,37 @@ def test_split_by_attribute(client, exp):
     assert session_trials(b) == {str(S2.eid): n_valid(S2)}  # all valid trials
 
 
+def test_phase_datasets_share_trials_and_differ_in_window(client, exp):
+    put_pool(client, exp, [(S0, "CA1"), (S2, "CA1")])
+    [stim] = add_dataset(client, exp, "stim", {"kind": "phase", "phase": "stim"})
+    [move] = add_dataset(client, exp, "move", {"kind": "phase", "phase": "move"})
+    assert stim["binning"] == {
+        "align_event": "stimOn_times",
+        "pre_s": 0.0,
+        "post_s": 0.3,
+        "bin_size_ms": 20,
+    }
+    assert move["binning"]["align_event"] == "firstMovement_times"
+    assert stim["sources"] == move["sources"]
+    # a split below a phase keeps the phase's window
+    a, _ = add_dataset(
+        client,
+        exp,
+        "stim by subject",
+        {"kind": "split", "by": "attribute", "field": "subject", "a": ["FAKE01"], "b": ["FAKE02"]},
+        parent=stim["id"],
+    )
+    assert a["binning"] == stim["binning"]
+
+    # a coarser pool bin than a phase window is refused
+    pool = client.put(
+        f"/api/experiments/{exp}/pool",
+        json={"items": [{"eid": str(S0.eid), "region": "CA1"}], "binning": {"bin_size_ms": 500}},
+    )
+    assert pool.status_code == 422
+    assert "shorter than one 500 ms bin" in pool.text
+
+
 def test_merge_trains_one_model_and_cannot_sit_under_another_merge(client, exp):
     put_pool(client, exp, [(S0, "CA1"), (S0, "DG"), (S2, "CA1")], bin_size_ms=50)
     url = f"/api/experiments/{exp}/datasets"
@@ -152,9 +183,7 @@ def test_merge_trains_one_model_and_cannot_sit_under_another_merge(client, exp):
     assert ca1["summary"]["models"] == 1 and len(ca1["sources"]) == 2
     a, b = add_dataset(client, exp, "Halves", by_trials(), merged["id"])
     assert a["summary"]["models"] == b["summary"]["models"] == 1
-    assert a["summary"]["trials"] == min(
-        round(n_valid(S0) / 2), round(n_valid(S2) / 2)
-    )
+    assert a["summary"]["trials"] == min(round(n_valid(S0) / 2), round(n_valid(S2) / 2))
     assert session_trials(a)[str(S0.eid)] == round(n_valid(S0) / 2)
 
     # Moving a merge under a merge is rejected on edit too.
