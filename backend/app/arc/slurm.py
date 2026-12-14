@@ -57,12 +57,12 @@ class JobPaths:
 def batch_script(paths: JobPaths, account: str, sbatch_args: str, setup: str, python: str) -> str:
     """The `submit.sh` for one model: train its bundle with `app.arc.job`."""
     lines = [
-        "#!/bin/bash",
+        "#!/bin/bash -l",  # login shell: defines `module` for ARC_SETUP
         f"#SBATCH --account={account}",
         f"#SBATCH --job-name=lazarus-{paths.model_id[:8]}",
         f"#SBATCH --output={paths.log}",
         *(f"#SBATCH {arg}" for arg in shlex.split(sbatch_args)),
-        "set -euo pipefail",
+        "set -eo pipefail",  # not -u: Lmod reads unset variables
         *([setup] if setup.strip() else []),
         f"cd {shlex.quote(paths.code)}",
         f"{python} -m app.arc.job {shlex.quote(paths.bundle)}",

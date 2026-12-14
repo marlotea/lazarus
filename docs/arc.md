@@ -75,8 +75,7 @@ Do this once, in OnDemand → Open in Terminal or over ssh. The environment goes
 because scratch is purged:
 
 ```sh
-module avail python                  # pick a 3.11 module; note its exact name
-module load gcc python/3.11          # adjust to what module avail shows
+module load intel-oneapi-compilers/2023.1.0 python/3.11.6   # module spider python lists others
 mkdir -p /arc/project/st-mmadha01-1/lazarus
 python -m venv /arc/project/st-mmadha01-1/lazarus/venv
 /arc/project/st-mmadha01-1/lazarus/venv/bin/pip install -r requirements.txt
@@ -84,14 +83,14 @@ python -m venv /arc/project/st-mmadha01-1/lazarus/venv
 
 `requirements.txt` is `backend/arc/requirements.txt`. Upload it with OnDemand → Files, or copy it
 with `scp backend/arc/requirements.txt sockeye:`. If the job needs the module loaded at run time,
-put the same line in `ARC_SETUP`.
+put the same line in `ARC_SETUP`. The venv's Python comes from that module, so jobs load it.
 
 ### 4. `backend/.env`
 
 ```sh
 ARC_HOST=sockeye
 ARC_ACCOUNT=st-mmadha01-1
-ARC_SETUP=module load gcc python/3.11     # as in step 3, if needed
+ARC_SETUP=module load intel-oneapi-compilers/2023.1.0 python/3.11.6
 ARC_SBATCH_ARGS=--time=02:00:00 --cpus-per-task=4 --mem=16G
 ARC_DRY_RUN=1                             # 0 to really submit
 ```
@@ -102,8 +101,8 @@ Optional: `ARC_REMOTE_DIR` (default `/scratch/<ARC_ACCOUNT>/lazarus`), `ARC_PYTH
 Jobs request one GPU by default (`ARC_GPUS=1`, which adds `--gpus-per-node=1`). They are charged
 to the allocation's GPU account, `<ARC_ACCOUNT>-gpu` (`st-mmadha01-1-gpu`); set `ARC_GPU_ACCOUNT`
 if yours is named differently. `ARC_GPUS=0` runs on CPU under `ARC_ACCOUNT`. CEBRA uses the GPU
-when the job has one. The GPU account name and option come from ARC's usual setup: check them
-against ARC's docs, or with `sacctmgr show assoc user=$USER` on Sockeye.
+when the job has one. `sacctmgr show assoc user=$USER` on Sockeye lists the accounts (checked 2026-12-14:
+`st-mmadha01-1` and `st-mmadha01-1-gpu`).
 
 ## Running it
 

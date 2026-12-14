@@ -140,7 +140,7 @@ def test_batch_script_and_sacct_parsing():
         paths, "st-x-1", "--time=01:00:00 --gpus=1", "module load python", "/p/venv/bin/python"
     )
     assert script.splitlines()[:6] == [
-        "#!/bin/bash",
+        "#!/bin/bash -l",
         "#SBATCH --account=st-x-1",
         "#SBATCH --job-name=lazarus-01234567",
         "#SBATCH --output=/scratch/st-x-1/lazarus/models/0123456789abcdef/slurm.log",
