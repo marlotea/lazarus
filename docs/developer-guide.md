@@ -40,8 +40,9 @@ of trained again. v1 is described in [`v1-data-design.md`](v1-data-design.md), v
 v1 is built in phases ([`v1-data-design.md`](v1-data-design.md#phases)). Done: P0 (separate
 test database), P1 (pool, dataset tree with subset and split, comparisons as dataset pairs,
 models as the unit of work, the four model views), P3 (merge as a pseudo-population) and P4
-(merge with CEBRA multi-session). Not built yet: P2 (the `binning` operation and comparison
-phases). Analyses compare the embeddings of trained models (see [Analyses](#analyses)).
+(merge with CEBRA multi-session). P2 is in part: the `phase` operation cuts a dataset to one
+task phase's window (`pre_stim`, `stim`, `move`, `feedback`), so one experiment can hold every
+phase; a free `binning` override and comparison phases are not built yet. Analyses compare the embeddings of trained models (see [Analyses](#analyses)).
 
 Five processes on one machine: Postgres (local Supabase in Docker), the API (`make api`), the
 worker (`make worker`), the web app (`make web`) and your browser. The browser only talks to the
@@ -106,6 +107,7 @@ Each in its own terminal, from the repo root:
 make api      # FastAPI on http://localhost:8000 (interactive docs at /docs)
 make worker   # CEBRA worker: polls Postgres every 3 s, trains one model at a time
 make web      # Next.js on http://localhost:3000
+make arc      # optional: ARC dispatcher for models trained on Sockeye (docs/arc.md)
 ```
 
 Open http://localhost:3000. The sidebar footer (top bar on a phone) shows "Worker online"
@@ -309,6 +311,7 @@ nothing.
 | `backend/.env` | `IBL_FAKE` | `1` = synthetic IBL data instead of real downloads (dev and tests) |
 | `backend/.env` | `ANALYSIS_MEMORY_GB` | Memory the worker's analysis transports may use at once (default `8`) |
 | `backend/.env` | `ANALYSIS_THREADS` | Threads for an analysis's transports, `0` = every core (default) |
+| `backend/.env` | `ARC_*` | UBC ARC dispatcher: `ARC_DRY_RUN`, `ARC_HOST`, `ARC_ACCOUNT`, `ARC_SETUP`, `ARC_SBATCH_ARGS` and more; see [arc.md](arc.md) |
 | `backend/.env` | `CORS_ORIGINS` | Comma-separated allowed origins, e.g. `http://localhost:3000` |
 | `frontend/.env.local` | `NEXT_PUBLIC_API_URL` | `http://localhost:8000` |
 
@@ -324,9 +327,10 @@ nothing.
   one session can only use `time_in_trial` as a behaviour label (Time mode works), and
   multi-session needs Behaviour mode, at least two sessions and either continuous labels or a
   discrete one, not both (see [`v1-data-design.md`](v1-data-design.md)).
-- The `binning` operation and comparison phases come in P2 (see
-  [`v1-data-design.md`](v1-data-design.md)); until then the pool's binning applies to every
-  dataset.
+- A dataset's window is the pool's unless a `phase` operation sets one of the four phase
+  windows (`app/schemas/binning.py`, `PHASES`); the bin size is always the pool's. A free
+  `binning` override and comparison phases (P2 in
+  [`v1-data-design.md`](v1-data-design.md)) are not built yet.
 - Trial splits are a plain seeded random split of the valid trials (not stratified by choice or
   contrast). A trial is valid when its stimulus, first-movement and feedback times all exist.
 - Models and analyses cannot be cancelled. Embeddings are compared by analyses only; read

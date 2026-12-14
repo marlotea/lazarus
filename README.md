@@ -60,6 +60,8 @@ Open http://localhost:3000 and click **New experiment**.
 
 - [**Developer guide**](docs/developer-guide.md): how it fits together, a full walkthrough,
   using real IBL data, all commands and settings, known limits and troubleshooting.
+- [Training on UBC ARC](docs/arc.md): queue models as Slurm jobs on Sockeye, and the one-time
+  setup.
 - [v1 data design](docs/v1-data-design.md): how pools, datasets, comparisons and models work,
   and what is still planned.
 - [v0 build plan](docs/v0-build-plan.md): the original design.
