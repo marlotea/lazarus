@@ -34,11 +34,10 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-import numpy as np
 from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 
-from app.analysis import compare
+from app.analysis.run import run_analysis
 from app.data.spec import ResolvedDataset
 from app.db import SessionLocal
 from app.models import Analysis, AnalysisModel, Model, ModelOutput, WorkerHeartbeat
@@ -65,11 +64,11 @@ returning *;
 """
 )
 
-# Claim the oldest queued analysis, as for models.
+# Claim the oldest queued local analysis (`app.arc` dispatches the `arc` ones), as for models.
 CLAIM_ANALYSIS_SQL = text(
     """
 update analyses set status = 'running', started_at = now(), finished_at = null, error = null
-where id = (select id from analyses where status = 'queued'
+where id = (select id from analyses where status = 'queued' and target = 'local'
             order by created_at, id limit 1 for update skip locked)
 returning *;
 """
@@ -94,11 +93,12 @@ def fail_interrupted_models() -> list[uuid.UUID]:
 
 
 def fail_interrupted_analyses() -> list[uuid.UUID]:
-    """Mark every `running` analysis failed, as for models."""
+    """Mark every `running` local analysis failed, as for models. ARC analyses keep running;
+    their Slurm jobs do not depend on this process."""
     with SessionLocal() as db:
         ids = db.scalars(
             update(Analysis)
-            .where(Analysis.status == "running")
+            .where(Analysis.status == "running", Analysis.target == "local")
             .values(status="failed", error=RESTARTED, finished_at=func.now())
             .returning(Analysis.id)
         ).all()
@@ -312,39 +312,14 @@ def _analyse(analysis: Mapping[str, Any], out_dir: Path) -> dict[str, Any]:
         len(sides["B"]),
         metric,
     )
-    clouds = {
-        side: [compare.load_cloud(p, params.max_points or None, params.seed) for _, p in found]
-        for side, found in sides.items()
-    }
-    result = compare.compare(
-        clouds["A"],
-        clouds["B"],
-        compare.Settings(
-            metric=metric,
-            normalize=params.normalize,
-            n_quantile=params.n_quantile,
-            n_permutations=params.n_permutations,
-            min_cluster_size=params.min_cluster_size,
-            min_samples=params.min_samples,
-            seed=params.seed,
-            memory_bytes=int(settings.analysis_memory_gb * 2**30),
-            max_workers=settings.analysis_threads or os.cpu_count() or 1,
-        ),
+    return run_analysis(
+        sides,
+        params,
+        metric,
+        out_dir,
+        memory_bytes=int(settings.analysis_memory_gb * 2**30),
+        max_workers=settings.analysis_threads or os.cpu_count() or 1,
     )
-    seeds = [seed for side in ("A", "B") for seed, _ in sides[side]]
-    np.savez(out_dir / "result.npz", **result.arrays(), seeds=np.asarray(seeds))
-    log.info(
-        "between %.6g, within %s, ratio %s, p %s",
-        result.between,
-        _fmt(result.within, ".6g"),
-        _fmt(result.ratio, ".3f"),
-        _fmt(result.p_value, ".4g"),
-    )
-    return result.summary() | {"metric": metric, "seeds": seeds}
-
-
-def _fmt(value: float | None, spec: str) -> str:
-    return "n/a" if value is None else format(value, spec)
 
 
 def execute_analysis(analysis: Mapping[str, Any], data_dir: Path | None = None) -> str:
