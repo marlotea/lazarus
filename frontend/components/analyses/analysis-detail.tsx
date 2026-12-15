@@ -216,6 +216,8 @@ function AnalysisBody({
       <PanelSection title="Run">
         <Pairs
           rows={[
+            ["Runs on", a.target === "arc" ? "UBC ARC (Sockeye)" : "This computer"],
+            ...(a.slurm_job_id ? [["Slurm job", a.slurm_job_id] as [string, string]] : []),
             ["Created", formatDateTime(a.created_at)],
             ["Started", a.started_at ? formatDateTime(a.started_at) : "—"],
             ["Finished", a.finished_at ? formatDateTime(a.finished_at) : "—"],

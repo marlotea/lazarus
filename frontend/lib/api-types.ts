@@ -499,6 +499,13 @@ export interface components {
              * @enum {string}
              */
             status: "queued" | "running" | "succeeded" | "failed";
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "local" | "arc";
+            /** Slurm Job Id */
+            slurm_job_id: string | null;
             /** Error */
             error: string | null;
             /**
@@ -533,6 +540,12 @@ export interface components {
             };
             /** Reference Analysis Id */
             reference_analysis_id?: string | null;
+            /**
+             * Target
+             * @default local
+             * @enum {string}
+             */
+            target: "local" | "arc";
         };
         /** AnalysisDetail */
         AnalysisDetail: {
@@ -565,6 +578,13 @@ export interface components {
              * @enum {string}
              */
             status: "queued" | "running" | "succeeded" | "failed";
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "local" | "arc";
+            /** Slurm Job Id */
+            slurm_job_id: string | null;
             /** Error */
             error: string | null;
             /**

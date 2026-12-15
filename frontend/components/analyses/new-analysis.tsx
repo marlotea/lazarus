@@ -24,6 +24,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { SchemaField } from "@/components/cebra/SchemaField";
 import { FormSection, schemaDefaults } from "@/components/cebra/config-sections";
 import {
@@ -38,6 +39,7 @@ import {
   api,
   errorMessage,
   type Analysis,
+  type AnalysisCreate,
   type Comparison,
   type ModelSummary,
 } from "@/lib/api";
@@ -77,10 +79,23 @@ const NONE = "__none__";
 
 type Side = "A" | "B";
 const OTHER: Record<Side, Side> = { A: "B", B: "A" };
+type Target = AnalysisCreate["target"] & string;
+
+const TARGETS: { value: Target; label: string; hint: string }[] = [
+  { value: "local", label: "This computer", hint: "The local worker runs the analysis." },
+  {
+    value: "arc",
+    label: "UBC ARC",
+    hint:
+      "CPU Slurm job on Sockeye, submitted by the ARC dispatcher (make arc). Embeddings are " +
+      "bundled and copied there first. In a dry run nothing is submitted.",
+  },
+];
 
 type FormValues = {
   name: string;
   reference_analysis_id: string;
+  target: Target;
   analysis: Record<string, FieldValue>;
 };
 
@@ -179,13 +194,14 @@ function AnalysisForm({
   const [defaultValues] = useState<FormValues>(() => ({
     name: nextAnalysisName(analyses.map((x) => x.name)),
     reference_analysis_id: NONE,
+    target: "local",
     analysis: schemaDefaults(schema),
   }));
   const form = useForm<FormValues>({ defaultValues });
 
   const known = (field: string | null) =>
     !!field &&
-    (["name", "reference_analysis_id"].includes(field) ||
+    (["name", "reference_analysis_id", "target"].includes(field) ||
       (field.startsWith("analysis.") && analysisProps.some(([k]) => `analysis.${k}` === field)));
 
   function showServerErrors(err: unknown) {
@@ -226,6 +242,7 @@ function AnalysisForm({
         model_ids_b: b.map((m) => m.id),
         analysis: toSubmitObject(schema, v.analysis),
         reference_analysis_id: v.reference_analysis_id === NONE ? null : v.reference_analysis_id,
+        target: v.target,
       }),
     onSuccess: async (created) => {
       toast.success(
@@ -312,6 +329,36 @@ function AnalysisForm({
                     <FormDescription className="text-xs">
                       Another analysis to measure against, such as a random trial split of the
                       same data.
+                    </FormDescription>
+                    <FormMessage className="text-xs" />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name="target"
+                render={({ field }) => (
+                  <FormItem className="content-start gap-1.5 sm:col-span-2">
+                    <FormLabel>Run on</FormLabel>
+                    <FormControl>
+                      <ToggleGroup
+                        type="single"
+                        variant="outline"
+                        size="sm"
+                        spacing={0}
+                        value={field.value}
+                        onValueChange={(v) => v && field.onChange(v as Target)}
+                        data-testid="analysis-target"
+                      >
+                        {TARGETS.map((t) => (
+                          <ToggleGroupItem key={t.value} value={t.value} className="px-3">
+                            {t.label}
+                          </ToggleGroupItem>
+                        ))}
+                      </ToggleGroup>
+                    </FormControl>
+                    <FormDescription className="text-xs">
+                      {TARGETS.find((t) => t.value === field.value)?.hint}
                     </FormDescription>
                     <FormMessage className="text-xs" />
                   </FormItem>
