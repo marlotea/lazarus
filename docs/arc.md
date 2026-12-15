@@ -147,11 +147,13 @@ marked failed. To cancel a job, run `scancel <job id>` on Sockeye; it then fails
 
 - **Training works on ARC.** Checked end to end: Control 02, 40 models, on one GPU each under
   `st-mmadha01-1-gpu`. Each took under a minute on the node.
-- **Analyses (GWOT) run on ARC too.** Analyses queued with `target='arc'` run as CPU jobs under
-  `st-mmadha01-1` (`ARC_ANALYSIS_SBATCH_ARGS`), sizing `compare.Settings` from
-  `SLURM_CPUS_PER_TASK` and `SLURM_MEM_PER_NODE` (with 15% memory headroom and single-threaded
-  BLAS). Local analyses still run in `make worker`; note that POT's native code ignores Ctrl-C
-  in the middle of a local comparison, so stopping a local worker mid-comparison needs `kill -9`.
+- **Analyses (GWOT) work on ARC.** Checked end to end: Controls 02 and 03, 8 phase analyses (10
+  embeddings each, 9.4k–11.8k points) on 16 CPUs / 64 GB under `st-mmadha01-1`
+  (`ARC_ANALYSIS_SBATCH_ARGS`). Each finished in 4–6 minutes on `skylake`/`cascade` nodes, sizing
+  `compare.Settings` from `SLURM_CPUS_PER_TASK` and `SLURM_MEM_PER_NODE` (with 15% memory
+  headroom and single-threaded BLAS). Local analyses still run in `make worker`; note that POT's
+  native code ignores Ctrl-C in the middle of a local comparison, so stopping a local worker
+  mid-comparison needs `kill -9`.
 - Sockeye specifics found while testing, and now handled:
   - jobs must give `--nodes`;
   - `sbatch` must run from `/scratch`, not `/arc/home`;
