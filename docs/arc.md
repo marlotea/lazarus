@@ -91,7 +91,7 @@ put the same line in `ARC_SETUP`. The venv's Python comes from that module, so j
 ARC_HOST=sockeye
 ARC_ACCOUNT=st-mmadha01-1
 ARC_SETUP=module load intel-oneapi-compilers/2023.1.0 python/3.11.6
-ARC_SBATCH_ARGS=--time=02:00:00 --cpus-per-task=4 --mem=16G
+ARC_SBATCH_ARGS=--nodes=1 --ntasks=1 --time=02:00:00 --cpus-per-task=4 --mem=16G
 ARC_DRY_RUN=1                             # 0 to really submit
 ```
 

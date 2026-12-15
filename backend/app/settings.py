@@ -32,7 +32,7 @@ class Settings(BaseSettings):
     # Run before the job's Python, e.g. "module load gcc python/3.11"
     arc_setup: str = ""
     arc_python: str = ""  # default: /arc/project/<arc_account>/lazarus/venv/bin/python
-    arc_sbatch_args: str = "--time=02:00:00 --cpus-per-task=4 --mem=16G"
+    arc_sbatch_args: str = "--nodes=1 --ntasks=1 --time=02:00:00 --cpus-per-task=4 --mem=16G"
     # GPUs per job; with any, jobs charge the allocation's GPU account (<arc_account>-gpu).
     arc_gpus: int = 1
     arc_gpu_account: str = ""

@@ -20,7 +20,7 @@ from typing import Any
 from sqlalchemy import func, select, text, update
 
 from app.arc import job, slurm
-from app.arc.slurm import JobPaths, Remote, SshRemote
+from app.arc.slurm import JobPaths, Remote, SshRemote, submit_command
 from app.data.spec import ResolvedDataset
 from app.db import SessionLocal
 from app.models import Model
@@ -93,7 +93,7 @@ class Dispatcher:
             return
         self.remote.push(code, f"{paths.code}/app")
         self.remote.push(local, paths.bundle)
-        jid = slurm.job_id(self.remote.run(f"sbatch --parsable {shlex.quote(paths.script)}"))
+        jid = slurm.job_id(self.remote.run(submit_command(paths)))
         with SessionLocal() as db:
             db.execute(
                 update(Model)
@@ -108,7 +108,7 @@ class Dispatcher:
         cmds = [
             *remote.commands_push(code, f"{paths.code}/app"),
             *remote.commands_push(local, paths.bundle),
-            remote.command_run(f"sbatch --parsable {shlex.quote(paths.script)}"),
+            remote.command_run(submit_command(paths)),
             remote.command_run("sacct -n -X -P -o State -j <job id>"),
             *remote.commands_pull(paths.out, self._out_dir(paths.model_id)),
         ]

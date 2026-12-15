@@ -39,8 +39,8 @@ class FakeRemote:
 
     def run(self, command: str) -> str:
         self.commands.append(command)
-        if command.startswith("sbatch"):
-            script = self._at(command.split()[-1].strip("'"))
+        if "sbatch" in command:
+            script = self._at(command.split()[1].strip("'")) / "submit.sh"
             if self.state == "COMPLETED":
                 job.run(script.parent)
             return "4242;sockeye\n"
@@ -97,8 +97,8 @@ def test_dispatcher_submits_polls_and_records(arc_model, tmp_path):
     m = model(arc_model)
     assert m.status == "succeeded", m.error
     assert m.slurm_job_id == "4242"
-    script_path = f"/scratch/st-test-1/lazarus/models/{m.id}/submit.sh"
-    assert remote.commands[0] == f"sbatch --parsable {script_path}"
+    bundle = f"/scratch/st-test-1/lazarus/models/{m.id}"
+    assert remote.commands[0] == f"cd {bundle} && sbatch --parsable submit.sh"
     out = tmp_path / "data" / "models" / str(m.id)
     assert Path(m.model_path).is_relative_to(out) and Path(m.model_path).is_file()
     with SessionLocal() as db:

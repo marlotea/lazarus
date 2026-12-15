@@ -71,6 +71,11 @@ def batch_script(paths: JobPaths, account: str, sbatch_args: str, setup: str, py
     return "\n".join(lines)
 
 
+def submit_command(paths: JobPaths) -> str:
+    """sbatch from the bundle: Sockeye refuses jobs submitted from /arc/home."""
+    return f"cd {shlex.quote(paths.bundle)} && sbatch --parsable submit.sh"
+
+
 def job_state(sacct_output: str) -> str:
     """The job's state from `sacct -n -X -P -o State`, e.g. `CANCELLED by 123` -> CANCELLED.
     Empty output (sacct has not seen the job yet) reads as PENDING."""
