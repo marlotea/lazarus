@@ -29,11 +29,12 @@ of trained again. v1 is described in [`v1-data-design.md`](v1-data-design.md), v
 | --- | --- |
 | `app/routers/` | HTTP endpoints: `experiments`, `data` (pool and datasets), `comparisons`, `catalog`, `runs` (runs, models and `GET /api/cebra/schema`), `analyses` (analyses and `GET /api/analyses/schema`) |
 | `app/data/` | Dataset logic, no HTTP: `ops` (the five operation models), `resolve` (pool down the tree to a resolved dataset), `spec` (resolved dataset, keys, which configs a merged dataset can train with), `store` (database loading) |
-| `app/analysis/` | Comparing embeddings, no HTTP or database: `sgw` (stratified Wasserstein distance, MMD test and HDBSCAN, adapted from [Cebra_GW](https://github.com/HBXK/Cebra_GW)), `compare` (two sides of embeddings: distances, noise floor, test, map) |
+| `app/analysis/` | Comparing embeddings, no HTTP or database: `sgw` (stratified Wasserstein distance, MMD test and HDBSCAN, adapted from [Cebra_GW](https://github.com/HBXK/Cebra_GW)), `compare` (two sides of embeddings: distances, noise floor, test, map), `run` (DB-free entry point shared by the local worker and ARC jobs) |
 | `app/pipeline/` | Importable without FastAPI: `preprocess` (binning), `splits` (valid trials, random splits), `merge` (pseudo-population join, per-session stacking), `cebra_train` |
 | `app/ibl/` | Catalog sync, the ONE client, real and fake (`IBL_FAKE=1`) data loaders |
 | `app/schemas/` | Pydantic request and response models; `cebra.py` holds the per-mode CEBRA params the Train form is built from |
-| `app/worker.py` | The training and analysis loop |
+| `app/worker.py` | The local training and analysis loop |
+| `app/arc/` | UBC ARC Sockeye Slurm dispatcher (`dispatcher`, `slurm`, `job`) for models and analyses |
 
 ### Current status
 
@@ -42,8 +43,9 @@ test database), P1 (pool, dataset tree with subset and split, comparisons as dat
 models as the unit of work, the four model views), P3 (merge as a pseudo-population) and P4
 (merge with CEBRA multi-session). P2 is in part: the `phase` operation cuts a dataset to one
 task phase's window (`pre_stim`, `stim`, `move`, `feedback`), so one experiment can hold every
-phase; a free `binning` override and comparison phases are not built yet. Models can train on
-UBC ARC Sockeye with Slurm ([arc.md](arc.md)); analyses still run in the local worker. Analyses compare the embeddings of trained models (see [Analyses](#analyses)).
+phase; a free `binning` override and comparison phases are not built yet. Both model training
+(GPU) and GWOT analyses (CPU) can run on UBC ARC Sockeye with Slurm ([arc.md](arc.md)), alongside
+the local worker. Analyses compare the embeddings of trained models (see [Analyses](#analyses)).
 
 Five processes on one machine: Postgres (local Supabase in Docker), the API (`make api`), the
 worker (`make worker`), the web app (`make web`) and your browser. The browser only talks to the
@@ -224,12 +226,14 @@ The result:
 - Charts: the D matrix, a 2-D map of the embeddings (classical MDS of D), each embedding's mean
   distance profile, and HDBSCAN clusters found without the labels.
 
-The worker writes `DATA_DIR/analyses/<analysis_id>/analysis.log` and `result.npz` (D, the
-kernel, the map, the mean profiles, sides and seeds). The transports run in parallel threads
-(`ANALYSIS_THREADS`, 0 = every core) within a memory budget (`ANALYSIS_MEMORY_GB`, default 8):
-one pair needs about 40 bytes × n_A × n_B, so two 11k-point embeddings take ~4.8 GB and a few
-minutes. An analysis with a pair over the budget fails before any work, saying so. An analysis
-whose params and models match one that already succeeded in the workspace reuses its result.
+The worker (or the ARC dispatcher for analyses queued with **UBC ARC**, see [arc.md](arc.md))
+writes `DATA_DIR/analyses/<analysis_id>/analysis.log` and `result.npz` (D, the kernel, the map,
+the mean profiles, sides and seeds). Locally, transports run in parallel threads
+(`ANALYSIS_THREADS`, 0 = every core) within a memory budget (`ANALYSIS_MEMORY_GB`, default 8);
+on ARC, threads and memory come from the Slurm allocation (`ARC_ANALYSIS_SBATCH_ARGS`). One pair
+needs about 40 bytes × n_A × n_B, so two 11k-point embeddings take ~4.8 GB and a few minutes. An
+analysis with a pair over the budget fails before any work, saying so. An analysis whose params
+and models match one that already succeeded in the workspace reuses its result.
 
 ## Real IBL data
 

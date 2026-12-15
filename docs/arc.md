@@ -1,8 +1,9 @@
-# Training on UBC ARC (Sockeye)
+# Running on UBC ARC (Sockeye)
 
-Lazarus can queue model training onto ARC Sockeye with Slurm, next to local runs. In the Train
-panel, set **Train on** to **UBC ARC**. Those models are skipped by the local worker (`make worker`)
-and picked up by the ARC dispatcher (`make arc`).
+Lazarus can queue both model training and GWOT analyses onto ARC Sockeye with Slurm, next to local
+runs. In the Train panel set **Train on** to **UBC ARC**, or in the New analysis panel set **Run
+on** to **UBC ARC**. Those jobs are skipped by the local worker (`make worker`) and picked up by
+the ARC dispatcher (`make arc`).
 
 Open OnDemand (<https://ondemand.arc.ubc.ca/>) is only a web portal, so the app does not use it to
 submit jobs. It goes through plain `ssh` and `rsync` to the Sockeye login node. OnDemand stays
@@ -23,14 +24,26 @@ useful for the one-time setup below (Files, **Open in Terminal**) and for watchi
    work the same way. If a job fails, times out or runs out of memory, the model fails with the end
    of `slurm.log`.
 
-On Sockeye, the job runs `python -m app.arc.job <bundle>`. That trains with the same code as the
-local worker (`app/pipeline/fit.py`) and needs no database.
+## How an analysis runs on ARC
 
-**Dry run.** `ARC_DRY_RUN=1` is the default. In a dry run, the dispatcher only does steps 1–3 and
-also writes `commands.sh`, the exact `ssh`, `rsync`, `sbatch` and `sacct` commands it would run.
-The model then fails with a message that points at them, and nothing reaches ARC. Set
-`ARC_DRY_RUN=0` once the setup below works. Then queue the run again: failed models are queued
-again.
+1. The dispatcher claims a queued `arc` analysis.
+2. It gathers its models' embeddings (`model_outputs.embedding_path`) on this computer and writes
+   a bundle to `DATA_DIR/arc/analyses/<analysis_id>/`: `job.json`, `inputs/*.npy` and `submit.sh`.
+3. It submits a **CPU** Slurm job under `ARC_ACCOUNT` (never `-gpu`, no `--gpus`) using
+   `ARC_ANALYSIS_SBATCH_ARGS` (default `--nodes=1 --ntasks=1 --cpus-per-task=16 --mem=64G --time=04:00:00`).
+   On the compute node, `app.arc.job` reads `SLURM_CPUS_PER_TASK` and `SLURM_MEM_PER_NODE` (with
+   15% memory headroom and single-threaded BLAS) and runs `app.analysis.run.run_analysis`.
+4. When `sacct` reports `COMPLETED`, it copies `out/` (`result.npz`, `result.json`, `analysis.log`)
+   back to `DATA_DIR/analyses/<analysis_id>/` and records the result. Failures record the end of
+   `slurm.log`.
+
+On Sockeye, both job kinds run `python -m app.arc.job <bundle>`, sharing the DB-free code with the
+local worker (`app/pipeline/fit.py` for models, `app/analysis/run.py` for analyses).
+
+**Dry run.** `ARC_DRY_RUN=1` is the default. In a dry run, the dispatcher only writes the local
+bundle and `commands.sh`, the exact `ssh`, `rsync`, `sbatch` and `sacct` commands it would run.
+The model or analysis then fails with a message that points at them, and nothing reaches ARC. Set
+`ARC_DRY_RUN=0` once the setup below works.
 
 ## One-time setup
 
@@ -92,17 +105,20 @@ ARC_HOST=sockeye
 ARC_ACCOUNT=st-mmadha01-1
 ARC_SETUP=module load intel-oneapi-compilers/2023.1.0 python/3.11.6
 ARC_SBATCH_ARGS=--nodes=1 --ntasks=1 --time=02:00:00 --cpus-per-task=4 --mem=16G
+ARC_ANALYSIS_SBATCH_ARGS=--nodes=1 --ntasks=1 --cpus-per-task=16 --mem=64G --time=04:00:00
 ARC_DRY_RUN=1                             # 0 to really submit
 ```
 
 Optional: `ARC_REMOTE_DIR` (default `/scratch/<ARC_ACCOUNT>/lazarus`), `ARC_PYTHON` (default
 `/arc/project/<ARC_ACCOUNT>/lazarus/venv/bin/python`), `ARC_POLL_S` (default 30).
 
-Jobs request one GPU by default (`ARC_GPUS=1`, which adds `--gpus-per-node=1`). They are charged
-to the allocation's GPU account, `<ARC_ACCOUNT>-gpu` (`st-mmadha01-1-gpu`); set `ARC_GPU_ACCOUNT`
-if yours is named differently. `ARC_GPUS=0` runs on CPU under `ARC_ACCOUNT`. CEBRA uses the GPU
-when the job has one. `sacctmgr show assoc user=$USER` on Sockeye lists the accounts (checked 2026-12-14:
-`st-mmadha01-1` and `st-mmadha01-1-gpu`).
+Model training jobs request one GPU by default (`ARC_GPUS=1`, which adds `--gpus-per-node=1`).
+They are charged to the allocation's GPU account, `<ARC_ACCOUNT>-gpu` (`st-mmadha01-1-gpu`); set
+`ARC_GPU_ACCOUNT` if yours is named differently. `ARC_GPUS=0` runs training on CPU under
+`ARC_ACCOUNT`. CEBRA uses the GPU when the job has one. Analysis jobs always run on CPU under
+`ARC_ACCOUNT` (no `-gpu`, no `--gpus`) using `ARC_ANALYSIS_SBATCH_ARGS`. `sacctmgr show assoc
+user=$USER` on Sockeye lists the accounts (checked 2026-12-14: `st-mmadha01-1` and
+`st-mmadha01-1-gpu`).
 
 ## Running it
 
@@ -110,32 +126,32 @@ when the job has one. `sacctmgr show assoc user=$USER` on Sockeye lists the acco
 make arc      # in its own terminal, next to make api / make worker / make web
 ```
 
-Restart `make worker` after updating. Older workers do not know about `target` and would train
-ARC models locally.
+Restart `make worker` after updating. Older workers do not know about `target` and would run
+ARC models or analyses locally.
 
 Stopping the dispatcher does not stop jobs. On restart it keeps polling every submitted job. A
-model that was claimed but never submitted (the dispatcher stopped in between) is marked failed.
-To cancel a job, run `scancel <job id>` on Sockeye; the model then fails with `CANCELLED`.
+model or analysis that was claimed but never submitted (the dispatcher stopped in between) is
+marked failed. To cancel a job, run `scancel <job id>` on Sockeye; it then fails with `CANCELLED`.
 
 ## First real job: checklist
 
 1. `ssh -o BatchMode=yes sockeye hostname` prints a login node name.
-2. Queue one small ARC model with `ARC_DRY_RUN=1`. Read `DATA_DIR/arc/<model_id>/submit.sh` and
-   `commands.sh`.
+2. Queue one small ARC model or analysis with `ARC_DRY_RUN=1`. Read `submit.sh` and `commands.sh`
+   in `DATA_DIR/arc/<model_id>/` or `DATA_DIR/arc/analyses/<analysis_id>/`.
 3. On Sockeye, run the job by hand on a copy of the bundle:
    `cd /scratch/st-mmadha01-1/lazarus/code && /arc/project/st-mmadha01-1/lazarus/venv/bin/python -m app.arc.job <bundle>`.
    Copy the code and bundle first with the `rsync` lines from `commands.sh`.
-4. Set `ARC_DRY_RUN=0`, restart `make arc`, and queue the run again.
+4. Set `ARC_DRY_RUN=0`, restart `make arc`, and queue the run or analysis again.
 
 ## Status and limits (2026-12-14)
 
-- **Training works on ARC.** It was checked end to end: Control 02, 40 models, on one GPU each
-  under `st-mmadha01-1-gpu`. Each took under a minute on the node.
-- **Analyses (GWOT) do not run on ARC yet.** The local worker (`make worker`) still runs them, on
-  this computer. Moving them to ARC as CPU jobs under `st-mmadha01-1` is the next step. Until
-  then, a worker started with queued analyses runs them locally. POT's native code ignores Ctrl-C
-  in the middle of a comparison, so stopping it then needs `kill -9`, and the analysis stays
-  `running` until it is requeued.
+- **Training works on ARC.** Checked end to end: Control 02, 40 models, on one GPU each under
+  `st-mmadha01-1-gpu`. Each took under a minute on the node.
+- **Analyses (GWOT) run on ARC too.** Analyses queued with `target='arc'` run as CPU jobs under
+  `st-mmadha01-1` (`ARC_ANALYSIS_SBATCH_ARGS`), sizing `compare.Settings` from
+  `SLURM_CPUS_PER_TASK` and `SLURM_MEM_PER_NODE` (with 15% memory headroom and single-threaded
+  BLAS). Local analyses still run in `make worker`; note that POT's native code ignores Ctrl-C
+  in the middle of a local comparison, so stopping a local worker mid-comparison needs `kill -9`.
 - Sockeye specifics found while testing, and now handled:
   - jobs must give `--nodes`;
   - `sbatch` must run from `/scratch`, not `/arc/home`;
@@ -143,3 +159,4 @@ To cancel a job, run `scancel <job id>` on Sockeye; the model then fails with `C
   - the default torch (CUDA 13) wheel has no kernels for Sockeye's GPUs, so the CUDA 12.6 build is
     used;
   - Python is `module load intel-oneapi-compilers/2023.1.0 python/3.11.6`.
+  - `backend/arc/requirements.txt` includes `pot` and `hdbscan` for GWOT analyses.
