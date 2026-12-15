@@ -42,7 +42,8 @@ test database), P1 (pool, dataset tree with subset and split, comparisons as dat
 models as the unit of work, the four model views), P3 (merge as a pseudo-population) and P4
 (merge with CEBRA multi-session). P2 is in part: the `phase` operation cuts a dataset to one
 task phase's window (`pre_stim`, `stim`, `move`, `feedback`), so one experiment can hold every
-phase; a free `binning` override and comparison phases are not built yet. Analyses compare the embeddings of trained models (see [Analyses](#analyses)).
+phase; a free `binning` override and comparison phases are not built yet. Models can train on
+UBC ARC Sockeye with Slurm ([arc.md](arc.md)); analyses still run in the local worker. Analyses compare the embeddings of trained models (see [Analyses](#analyses)).
 
 Five processes on one machine: Postgres (local Supabase in Docker), the API (`make api`), the
 worker (`make worker`), the web app (`make web`) and your browser. The browser only talks to the

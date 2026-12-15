@@ -126,3 +126,20 @@ To cancel a job, run `scancel <job id>` on Sockeye; the model then fails with `C
    `cd /scratch/st-mmadha01-1/lazarus/code && /arc/project/st-mmadha01-1/lazarus/venv/bin/python -m app.arc.job <bundle>`.
    Copy the code and bundle first with the `rsync` lines from `commands.sh`.
 4. Set `ARC_DRY_RUN=0`, restart `make arc`, and queue the run again.
+
+## Status and limits (2026-12-14)
+
+- **Training works on ARC.** It was checked end to end: Control 02, 40 models, on one GPU each
+  under `st-mmadha01-1-gpu`. Each took under a minute on the node.
+- **Analyses (GWOT) do not run on ARC yet.** The local worker (`make worker`) still runs them, on
+  this computer. Moving them to ARC as CPU jobs under `st-mmadha01-1` is the next step. Until
+  then, a worker started with queued analyses runs them locally. POT's native code ignores Ctrl-C
+  in the middle of a comparison, so stopping it then needs `kill -9`, and the analysis stays
+  `running` until it is requeued.
+- Sockeye specifics found while testing, and now handled:
+  - jobs must give `--nodes`;
+  - `sbatch` must run from `/scratch`, not `/arc/home`;
+  - `/arc/home` is read-only on compute nodes, so caches go to `/scratch/<alloc>/lazarus/cache`;
+  - the default torch (CUDA 13) wheel has no kernels for Sockeye's GPUs, so the CUDA 12.6 build is
+    used;
+  - Python is `module load intel-oneapi-compilers/2023.1.0 python/3.11.6`.
