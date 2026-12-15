@@ -194,6 +194,7 @@ def create_analysis(
         metric=metric,
         warnings=warnings,
         status="queued",
+        target=body.target,
     )
     done = db.scalar(
         select(AnalysisRow)

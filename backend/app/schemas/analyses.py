@@ -11,7 +11,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from app.schemas.runs import Status
+from app.schemas.runs import Status, Target
 
 AnalysisName = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)
@@ -97,6 +97,8 @@ class AnalysisCreate(BaseModel):
     model_ids_b: list[uuid.UUID] = Field(min_length=1, max_length=MAX_MODELS)
     analysis: dict[str, Any] = Field(default_factory=dict)  # AnalysisParams
     reference_analysis_id: uuid.UUID | None = None
+    # Where the analysis runs: this machine (app.worker) or UBC ARC (app.arc).
+    target: Target = "local"
 
 
 class AnalysisModel(BaseModel):
@@ -147,6 +149,8 @@ class Analysis(BaseModel):
     metric: SgwMetric
     warnings: list[str]  # what queueing it warned about, such as different settings
     status: Status
+    target: Target
+    slurm_job_id: str | None
     error: str | None
     created_at: datetime
     started_at: datetime | None
