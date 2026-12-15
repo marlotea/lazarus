@@ -148,6 +148,7 @@ def test_batch_script_and_sacct_parsing():
         "#SBATCH --gpus=1",
     ]
     assert "module load python" in script
+    assert "export XDG_CACHE_HOME=/scratch/st-x-1/lazarus/cache" in script
     assert script.rstrip().endswith(
         "/p/venv/bin/python -m app.arc.job /scratch/st-x-1/lazarus/models/0123456789abcdef"
     )

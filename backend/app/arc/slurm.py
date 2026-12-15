@@ -64,6 +64,11 @@ def batch_script(paths: JobPaths, account: str, sbatch_args: str, setup: str, py
         *(f"#SBATCH {arg}" for arg in shlex.split(sbatch_args)),
         "set -eo pipefail",  # not -u: Lmod reads unset variables
         *([setup] if setup.strip() else []),
+        # /arc/home is read-only on compute nodes: keep every cache on scratch.
+        f"export XDG_CACHE_HOME={shlex.quote(paths.root)}/cache",
+        'export TRITON_CACHE_DIR="$XDG_CACHE_HOME/triton"',
+        'export MPLCONFIGDIR="$XDG_CACHE_HOME/matplotlib"',
+        'export TORCH_HOME="$XDG_CACHE_HOME/torch"',
         f"cd {shlex.quote(paths.code)}",
         f"{python} -m app.arc.job {shlex.quote(paths.bundle)}",
         "",
