@@ -259,6 +259,8 @@ class Analysis(Base):
     metric: Mapped[str] = mapped_column(Text)  # Geodesic | Euclidean
     warnings: Mapped[list[str]] = mapped_column(JSONB, server_default=text("'[]'::jsonb"))
     status: Mapped[str] = mapped_column(Text, server_default=text("'queued'"))
+    target: Mapped[str] = mapped_column(Text, server_default=text("'local'"))  # local | arc
+    slurm_job_id: Mapped[str | None] = mapped_column(Text)
     error: Mapped[str | None] = mapped_column(Text)
     output_dir: Mapped[str | None] = mapped_column(Text)
     result: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
