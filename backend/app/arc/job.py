@@ -1,32 +1,41 @@
-"""What a Slurm job runs on Sockeye: train one bundle, with no database or network.
+"""What a Slurm job runs on Sockeye: train one model bundle or run one analysis bundle, with no
+database or network.
 
     python -m app.arc.job /scratch/<alloc>/lazarus/models/<model_id>
+    python -m app.arc.job /scratch/<alloc>/lazarus/analyses/<analysis_id>
 
-Reads `job.json` and `inputs/`, trains with `app.pipeline.fit.fit`, and writes `out/`: the
-embeddings and model, `train.log`, and `result.json` with paths relative to `out/`, which the
-dispatcher records once it has copied `out/` back.
+Reads `job.json` and `inputs/`, runs the shared DB-free computation (`app.pipeline.fit.fit` or
+`app.analysis.run.run_analysis`), and writes `out/` (`result.json`, log, and outputs) which the
+dispatcher copies back and records.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import os
 import sys
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from app.data.spec import ResolvedDataset
-from app.pipeline.fit import fit
-from app.schemas.cebra import PARAMS_BY_MODE
+log = logging.getLogger("app.arc.job")
 
 JOB = "job.json"
 RESULT = "result.json"
 
+# Leave 15% of the Slurm memory allocation for Python, distance profiles, and allocator overhead
+# so cgroups do not OOM-kill the job when several OT transports peak at once.
+MEMORY_HEADROOM = 0.85
+DEFAULT_MEMORY_BYTES = 8 * 2**30
 
-def write_job(bundle: Path, model: dict[str, Any], inputs: list[str]) -> None:
+
+def write_job(bundle: Path, model: Mapping[str, Any], inputs: list[str]) -> None:
     (bundle / JOB).write_text(
         json.dumps(
             {
+                "kind": "model",
                 "model_id": str(model["id"]),
                 "mode": model["mode"],
                 "params": model["params"],
@@ -38,24 +47,78 @@ def write_job(bundle: Path, model: dict[str, Any], inputs: list[str]) -> None:
     )
 
 
-def run(bundle: Path) -> dict[str, Any]:
-    job = json.loads((bundle / JOB).read_text())
-    out = bundle / "out"
-    out.mkdir(parents=True, exist_ok=True)
-    handler = logging.FileHandler(out / "train.log")
-    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
-    logging.getLogger().addHandler(handler)
-    logging.getLogger().setLevel(logging.INFO)
-    try:
-        dataset = ResolvedDataset.model_validate(job["dataset"])
-        params = PARAMS_BY_MODE[job["mode"]].model_validate(job["params"])
-        paths = [bundle / "inputs" / name for name in job["inputs"]]
-        outputs, final_loss, model_path = fit(
-            dataset, job["mode"], params, paths, out, data_dir=bundle / "cache"
+def write_analysis_job(
+    bundle: Path,
+    analysis: Mapping[str, Any],
+    sides: Mapping[str, Sequence[tuple[int, str]]],
+) -> None:
+    (bundle / JOB).write_text(
+        json.dumps(
+            {
+                "kind": "analysis",
+                "analysis_id": str(analysis["id"]),
+                "label_a": analysis["label_a"],
+                "label_b": analysis["label_b"],
+                "metric": analysis["metric"],
+                "params": analysis["params"],
+                "sides": {
+                    side: [{"seed": seed, "file": name} for seed, name in entries]
+                    for side, entries in sides.items()
+                },
+            },
+            indent=2,
         )
+    )
+
+
+def _positive_int(env_var: str) -> int | None:
+    raw = os.environ.get(env_var, "").strip()
+    if raw.isdigit() and int(raw) > 0:
+        return int(raw)
+    return None
+
+
+def slurm_resources(default_memory_bytes: int = DEFAULT_MEMORY_BYTES) -> tuple[int, int]:
+    """`(memory_bytes, max_workers)` from Slurm's environment variables. Falls back to
+    `default_memory_bytes` and `os.cpu_count()` outside Slurm (e.g. local tests)."""
+    threads = _positive_int("SLURM_CPUS_PER_TASK") or os.cpu_count() or 1
+    mem_node = _positive_int("SLURM_MEM_PER_NODE")
+    mem_cpu = _positive_int("SLURM_MEM_PER_CPU")
+    if mem_node is not None:
+        memory_bytes = int(mem_node * 2**20 * MEMORY_HEADROOM)
+    elif mem_cpu is not None:
+        memory_bytes = int(mem_cpu * threads * 2**20 * MEMORY_HEADROOM)
+    else:
+        memory_bytes = default_memory_bytes
+    return memory_bytes, threads
+
+
+@contextmanager
+def _log_to(path: Path) -> Iterator[None]:
+    handler = logging.FileHandler(path)
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    root = logging.getLogger()
+    root.addHandler(handler)
+    root.setLevel(logging.INFO)
+    try:
+        yield
     finally:
-        logging.getLogger().removeHandler(handler)
+        root.removeHandler(handler)
         handler.close()
+
+
+def _run_model(bundle: Path, spec: Mapping[str, Any], out: Path) -> dict[str, Any]:
+    from app.data.spec import ResolvedDataset
+    from app.pipeline.fit import fit
+    from app.schemas.cebra import PARAMS_BY_MODE
+
+    with _log_to(out / "train.log"):
+        dataset = ResolvedDataset.model_validate(spec["dataset"])
+        params = PARAMS_BY_MODE[spec["mode"]].model_validate(spec["params"])
+        paths = [bundle / "inputs" / name for name in spec["inputs"]]
+        outputs, final_loss, model_path = fit(
+            dataset, spec["mode"], params, paths, out, data_dir=bundle / "cache"
+        )
     result = {
         "final_loss": final_loss,
         "model_path": str(model_path.relative_to(out)),
@@ -72,6 +135,55 @@ def run(bundle: Path) -> dict[str, Any]:
     }
     (out / RESULT).write_text(json.dumps(result, indent=2))
     return result
+
+
+def _run_analysis(bundle: Path, spec: Mapping[str, Any], out: Path) -> dict[str, Any]:
+    from app.analysis.run import run_analysis
+    from app.schemas.analyses import AnalysisParams
+
+    with _log_to(out / "analysis.log"):
+        params = AnalysisParams.model_validate(spec["params"])
+        metric = spec["metric"]
+        sides = {
+            side: [(entry["seed"], bundle / "inputs" / entry["file"]) for entry in entries]
+            for side, entries in spec["sides"].items()
+        }
+        memory_bytes, max_workers = slurm_resources()
+        log.info(
+            "analysis %s: %s (%d models) vs %s (%d models), %s metric "
+            "(%.1f GiB budget, %d threads)",
+            spec["analysis_id"],
+            spec["label_a"],
+            len(sides["A"]),
+            spec["label_b"],
+            len(sides["B"]),
+            metric,
+            memory_bytes / 2**30,
+            max_workers,
+        )
+        result = run_analysis(
+            sides,
+            params,
+            metric,
+            out,
+            memory_bytes=memory_bytes,
+            max_workers=max_workers,
+        )
+        log.info("analysis %s succeeded", spec["analysis_id"])
+    (out / RESULT).write_text(json.dumps(result, indent=2))
+    return result
+
+
+def run(bundle: Path) -> dict[str, Any]:
+    spec = json.loads((bundle / JOB).read_text())
+    out = bundle / "out"
+    out.mkdir(parents=True, exist_ok=True)
+    kind = spec.get("kind", "model")
+    if kind == "model":
+        return _run_model(bundle, spec, out)
+    if kind == "analysis":
+        return _run_analysis(bundle, spec, out)
+    raise ValueError(f"Unknown ARC job kind: {kind!r}")
 
 
 if __name__ == "__main__":

@@ -33,6 +33,10 @@ class Settings(BaseSettings):
     arc_setup: str = ""
     arc_python: str = ""  # default: /arc/project/<arc_account>/lazarus/venv/bin/python
     arc_sbatch_args: str = "--nodes=1 --ntasks=1 --time=02:00:00 --cpus-per-task=4 --mem=16G"
+    # Analyses run on CPU under arc_account (never the GPU account or --gpus).
+    arc_analysis_sbatch_args: str = (
+        "--nodes=1 --ntasks=1 --cpus-per-task=16 --mem=64G --time=04:00:00"
+    )
     # GPUs per job; with any, jobs charge the allocation's GPU account (<arc_account>-gpu).
     arc_gpus: int = 1
     arc_gpu_account: str = ""

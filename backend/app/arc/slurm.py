@@ -28,10 +28,11 @@ FAILED = {
 
 @dataclass(frozen=True)
 class JobPaths:
-    """Where one model's job lives on Sockeye."""
+    """Where one model or analysis job lives on Sockeye."""
 
     root: str  # ARC_REMOTE_DIR
-    model_id: str
+    item_id: str
+    kind: str = "models"  # "models" | "analyses"
 
     @property
     def code(self) -> str:
@@ -39,7 +40,7 @@ class JobPaths:
 
     @property
     def bundle(self) -> str:
-        return f"{self.root}/models/{self.model_id}"
+        return f"{self.root}/{self.kind}/{self.item_id}"
 
     @property
     def script(self) -> str:
@@ -53,13 +54,37 @@ class JobPaths:
     def log(self) -> str:
         return f"{self.bundle}/slurm.log"
 
+    @property
+    def job_name(self) -> str:
+        prefix = "lazarus-gw" if self.kind == "analyses" else "lazarus"
+        return f"{prefix}-{self.item_id[:8]}"
 
-def batch_script(paths: JobPaths, account: str, sbatch_args: str, setup: str, python: str) -> str:
-    """The `submit.sh` for one model: train its bundle with `app.arc.job`."""
+
+def batch_script(
+    paths: JobPaths,
+    account: str,
+    sbatch_args: str,
+    setup: str,
+    python: str,
+    *,
+    single_threaded_blas: bool = False,
+) -> str:
+    """The `submit.sh` for one bundle: run it with `app.arc.job`."""
+    blas = (
+        [
+            # Avoid nested BLAS/OpenMP threads when compare.py runs transports in a thread pool.
+            "export OMP_NUM_THREADS=1",
+            "export OPENBLAS_NUM_THREADS=1",
+            "export MKL_NUM_THREADS=1",
+            "export NUMEXPR_NUM_THREADS=1",
+        ]
+        if single_threaded_blas
+        else []
+    )
     lines = [
         "#!/bin/bash -l",  # login shell: defines `module` for ARC_SETUP
         f"#SBATCH --account={account}",
-        f"#SBATCH --job-name=lazarus-{paths.model_id[:8]}",
+        f"#SBATCH --job-name={paths.job_name}",
         f"#SBATCH --output={paths.log}",
         *(f"#SBATCH {arg}" for arg in shlex.split(sbatch_args)),
         "set -eo pipefail",  # not -u: Lmod reads unset variables
@@ -69,6 +94,7 @@ def batch_script(paths: JobPaths, account: str, sbatch_args: str, setup: str, py
         'export TRITON_CACHE_DIR="$XDG_CACHE_HOME/triton"',
         'export MPLCONFIGDIR="$XDG_CACHE_HOME/matplotlib"',
         'export TORCH_HOME="$XDG_CACHE_HOME/torch"',
+        *blas,
         f"cd {shlex.quote(paths.code)}",
         f"{python} -m app.arc.job {shlex.quote(paths.bundle)}",
         "",

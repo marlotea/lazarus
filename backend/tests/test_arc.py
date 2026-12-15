@@ -6,17 +6,18 @@ import subprocess
 import uuid
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from app import worker
 from app.arc import job, slurm
-from app.arc.dispatcher import Dispatcher, fail_unsubmitted
+from app.arc.dispatcher import Dispatcher, fail_unsubmitted, fail_unsubmitted_analyses
 from app.arc.slurm import JobPaths, SshRemote
 from app.db import SessionLocal
 from app.ibl.fake import fake_sessions
-from app.models import Model, ModelOutput
+from app.models import Analysis, Model, ModelOutput
 from app.settings import Settings
-from tests.helpers import add_dataset, put_pool
+from tests.helpers import add_dataset, items, put_pool
 
 pytestmark = [pytest.mark.usefixtures("fake_catalog")]
 
@@ -176,3 +177,151 @@ def test_ssh_never_prompts(monkeypatch):
     monkeypatch.setattr(subprocess, "run", fake_run)
     assert SshRemote("sockeye").run("hostname") == "ok"
     assert seen == [["ssh", "-o", "BatchMode=yes", "sockeye", "hostname"]]
+
+
+@pytest.fixture
+def arc_analysis(client, new_experiment, tmp_path):
+    """Four trained models (two seeds per side) and one queued analysis targeting ARC."""
+    exp = new_experiment()
+    put_pool(client, exp, [(S, "PO")], bin_size_ms=200)
+    [po] = add_dataset(client, exp, "PO", {"kind": "subset", "items": items((S, "PO"))})
+    a, b = add_dataset(
+        client, exp, "PO halves", {"kind": "split", "by": "trials", "seed": 3}, parent=po["id"]
+    )
+    res = client.post(
+        f"/api/experiments/{exp}/runs",
+        json={
+            "name": "time-01",
+            "mode": "time",
+            "dataset_ids": [a["id"], b["id"]],
+            "params": FAST | {"output_dimension": 3},
+            "n_seeds": 2,
+        },
+    )
+    assert res.status_code == 201, res.text
+    while worker.process_next_model(tmp_path / "data") is not None:
+        pass
+    by_name = {}
+    for m in client.get(f"/api/experiments/{exp}/models").json():
+        by_name.setdefault(m["uses"][0]["dataset_name"], []).append(m["id"])
+    created = client.post(
+        f"/api/experiments/{exp}/analyses",
+        json={
+            "name": "arc-sgw-01",
+            "model_ids_a": by_name["PO halves · A"],
+            "model_ids_b": by_name["PO halves · B"],
+            "analysis": {"n_quantile": 20},
+            "target": "arc",
+        },
+    )
+    assert created.status_code == 201, created.text
+    row = created.json()
+    assert row["target"] == "arc" and row["slurm_job_id"] is None
+    return exp, uuid.UUID(row["id"])
+
+
+def analysis(analysis_id) -> Analysis:
+    with SessionLocal() as db:
+        return db.get(Analysis, analysis_id)
+
+
+def test_local_worker_leaves_arc_analyses_alone(arc_analysis, tmp_path):
+    _, analysis_id = arc_analysis
+    assert worker.process_next_analysis(tmp_path / "data") is None
+    assert analysis(analysis_id).status == "queued"
+
+
+def test_dispatcher_submits_polls_and_records_analysis(client, arc_analysis, tmp_path):
+    exp, analysis_id = arc_analysis
+    remote = FakeRemote(tmp_path / "sockeye")
+    s = Settings(
+        data_dir=tmp_path / "data",
+        arc_dry_run=False,
+        arc_account="st-test-1",
+        arc_remote_dir="/scratch/st-test-1/lazarus",
+        arc_gpus=1,  # GPU enabled for models; analyses must still submit as CPU jobs
+    )
+    Dispatcher(s, remote).tick()
+
+    row = analysis(analysis_id)
+    assert row.status == "succeeded", row.error
+    assert row.slurm_job_id == "4242"
+    bundle = f"/scratch/st-test-1/lazarus/analyses/{analysis_id}"
+    assert remote.commands[0] == f"cd {bundle} && sbatch --parsable submit.sh"
+
+    out = tmp_path / "data" / "analyses" / str(analysis_id)
+    assert row.output_dir == str(out)
+    assert (out / "result.npz").is_file()
+    assert (out / "result.json").is_file()
+    assert "succeeded" in (out / "analysis.log").read_text()
+
+    detail = client.get(f"/api/experiments/{exp}/analyses/{analysis_id}").json()
+    assert detail["status"] == "succeeded"
+    assert detail["target"] == "arc" and detail["slurm_job_id"] == "4242"
+    r = detail["result"]
+    assert r["metric"] == "Geodesic"
+    assert (r["sides"], r["seeds"]) == (["A", "A", "B", "B"], [0, 1, 0, 1])
+    assert r["ratio"] is not None and r["p_value"] is not None
+    with np.load(out / "result.npz") as saved:
+        assert np.allclose(saved["distances"], r["distances"])
+        assert list(saved["seeds"]) == [0, 1, 0, 1]
+
+    script = (tmp_path / "data" / "arc" / "analyses" / str(analysis_id) / "submit.sh").read_text()
+    assert "#SBATCH --account=st-test-1\n" in script
+    assert "st-test-1-gpu" not in script and "--gpus" not in script
+    assert "#SBATCH --cpus-per-task=16" in script and "#SBATCH --mem=64G" in script
+    assert "export OMP_NUM_THREADS=1" in script
+    assert f"-m app.arc.job {bundle}" in script
+
+
+def test_a_failed_analysis_job_fails_with_the_log(arc_analysis, tmp_path):
+    _, analysis_id = arc_analysis
+    remote = FakeRemote(tmp_path / "sockeye", state="OUT_OF_MEMORY")
+    Dispatcher(settings(tmp_path, dry_run=False), remote).tick()
+    row = analysis(analysis_id)
+    assert row.status == "failed"
+    assert row.error.startswith("Slurm job 4242 OUT_OF_MEMORY") and "out of memory" in row.error
+
+
+def test_analysis_dry_run_writes_the_job_and_submits_nothing(arc_analysis, tmp_path):
+    _, analysis_id = arc_analysis
+    remote = FakeRemote(tmp_path / "sockeye")
+    Dispatcher(settings(tmp_path, dry_run=True), remote).tick()
+    row = analysis(analysis_id)
+    assert row.status == "failed" and row.error.startswith("ARC dry run")
+    assert remote.commands == [] and not (tmp_path / "sockeye").exists()
+    bundle = tmp_path / "data" / "arc" / "analyses" / str(analysis_id)
+    assert {p.name for p in bundle.iterdir()} == {"job.json", "inputs", "submit.sh", "commands.sh"}
+    assert len(list((bundle / "inputs").iterdir())) == 4
+    cmds = (bundle / "commands.sh").read_text()
+    assert "sbatch --parsable" in cmds
+    assert f"/analyses/{analysis_id}" in cmds
+
+
+def test_a_claimed_but_unsubmitted_analysis_fails_on_restart(arc_analysis, tmp_path):
+    _, analysis_id = arc_analysis
+    d = Dispatcher(settings(tmp_path, dry_run=False), FakeRemote(tmp_path / "sockeye"))
+    assert d.claim_analysis()["id"] == analysis_id
+    # Local worker leaves running ARC analyses alone; dispatcher fails unsubmitted ones.
+    assert worker.fail_interrupted_analyses() == []
+    assert fail_unsubmitted_analyses() == [analysis_id]
+
+
+def test_slurm_resources_reads_slurm_env(monkeypatch):
+    monkeypatch.setenv("SLURM_CPUS_PER_TASK", "16")
+    monkeypatch.setenv("SLURM_MEM_PER_NODE", "65536")
+    monkeypatch.delenv("SLURM_MEM_PER_CPU", raising=False)
+    mem, threads = job.slurm_resources()
+    assert threads == 16
+    assert mem == int(65536 * 2**20 * job.MEMORY_HEADROOM)
+
+    monkeypatch.delenv("SLURM_MEM_PER_NODE", raising=False)
+    monkeypatch.setenv("SLURM_MEM_PER_CPU", "4096")
+    mem_cpu, threads_cpu = job.slurm_resources()
+    assert threads_cpu == 16
+    assert mem_cpu == int(4096 * 16 * 2**20 * job.MEMORY_HEADROOM)
+
+    monkeypatch.delenv("SLURM_MEM_PER_CPU", raising=False)
+    mem_default, _ = job.slurm_resources(default_memory_bytes=12345)
+    assert mem_default == 12345
+
