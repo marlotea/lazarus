@@ -26,7 +26,7 @@ from pydantic import (
 )
 
 from app.data.spec import Group, MultiSession, PseudoPopulation, ResolvedDataset, Source
-from app.pipeline.splits import make_split
+from app.pipeline.splits import make_split, sample_ids
 from app.schemas.binning import PHASES, Phase
 from app.schemas.catalog import ItemRef
 
@@ -224,9 +224,74 @@ class AttributeSplitOp(_Op):
         )
 
 
+class SampleTrialsOp(_Op):
+    """Keep `count` randomly chosen trials per session (drawn without replacement from `seed`,
+    kept in trial order). Regions of the same session receive the exact same trials."""
+
+    kind: Literal["sample_trials"]
+    count: int = Field(ge=1)
+    seed: int = Field(ge=0, lt=2**31)
+
+    def check(self, parent: ResolvedDataset) -> None:
+        too_few = list(
+            dict.fromkeys(
+                f"{s.subject} {s.session_date} ({len(s.trial_ids)} trials)"
+                for s in parent.sources
+                if len(s.trial_ids) < self.count
+            )
+        )
+        if too_few:
+            raise OpNotApplicable(f"Cannot keep {self.count} trials: {', '.join(too_few)}")
+
+    def apply(self, parent: ResolvedDataset, part: Part, stored: Assignments) -> ResolvedDataset:
+        chosen = {
+            eid: sample_ids(trials, self.count, self.seed).tolist()
+            for eid, trials in parent.session_trials().items()
+        }
+        sources = [s.model_copy(update={"trial_ids": chosen[s.eid]}) for s in parent.sources]
+        return parent.model_copy(update={"sources": sources})
+
+
+class SampleUnitsOp(_Op):
+    """Keep `count` randomly chosen units per recording (drawn without replacement from `seed`,
+    preserving unit column order)."""
+
+    kind: Literal["sample_units"]
+    count: int = Field(ge=1)
+    seed: int = Field(ge=0, lt=2**31)
+
+    def check(self, parent: ResolvedDataset) -> None:
+        already = [
+            f"{s.subject} {s.session_date} {s.region}"
+            for s in parent.sources
+            if s.unit_count is not None
+        ]
+        if already:
+            raise OpNotApplicable(
+                f"Units are already subsampled for {', '.join(already)}; "
+                "subsample the parent instead"
+            )
+        too_few = [
+            f"{s.subject} {s.session_date} {s.region} ({s.n_units} units)"
+            for s in parent.sources
+            if s.n_units < self.count
+        ]
+        if too_few:
+            raise OpNotApplicable(f"Cannot keep {self.count} units: {', '.join(too_few)}")
+
+    def apply(self, parent: ResolvedDataset, part: Part, stored: Assignments) -> ResolvedDataset:
+        sources = [
+            s.model_copy(
+                update={"n_units": self.count, "unit_count": self.count, "unit_seed": self.seed}
+            )
+            for s in parent.sources
+        ]
+        return parent.model_copy(update={"sources": sources})
+
+
 def _tag(value: Any) -> str | None:
     """`kind`, refined by `by` for a split and `method` for a merge: one flat discriminator,
-    so the OpenAPI schema is a plain oneOf of the six models."""
+    so the OpenAPI schema is a plain oneOf of the models."""
     get = value.get if isinstance(value, dict) else lambda k: getattr(value, k, None)
     kind = get("kind")
     if kind == "split":
@@ -239,6 +304,8 @@ def _tag(value: Any) -> str | None:
 Operation = Annotated[
     Annotated[SubsetOp, Tag("subset")]
     | Annotated[PhaseOp, Tag("phase")]
+    | Annotated[SampleTrialsOp, Tag("sample_trials")]
+    | Annotated[SampleUnitsOp, Tag("sample_units")]
     | Annotated[TrialSplitOp, Tag("split:trials")]
     | Annotated[AttributeSplitOp, Tag("split:attribute")]
     | Annotated[PseudoPopulationMergeOp, Tag("merge:pseudo_population")]

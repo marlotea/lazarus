@@ -50,8 +50,14 @@ def write_job(bundle: Path, model: Mapping[str, Any], inputs: list[str]) -> None
 def write_analysis_job(
     bundle: Path,
     analysis: Mapping[str, Any],
-    sides: Mapping[str, Sequence[tuple[int, str]]],
+    sides: Mapping[str, Sequence[Mapping[str, Any] | tuple[int, str]]],
 ) -> None:
+    def _entry(item: Mapping[str, Any] | tuple[int, str]) -> dict[str, Any]:
+        if isinstance(item, Mapping):
+            return dict(item)
+        seed, name = item
+        return {"seed": seed, "file": name}
+
     (bundle / JOB).write_text(
         json.dumps(
             {
@@ -62,8 +68,7 @@ def write_analysis_job(
                 "metric": analysis["metric"],
                 "params": analysis["params"],
                 "sides": {
-                    side: [{"seed": seed, "file": name} for seed, name in entries]
-                    for side, entries in sides.items()
+                    side: [_entry(item) for item in entries] for side, entries in sides.items()
                 },
             },
             indent=2,
@@ -138,14 +143,36 @@ def _run_model(bundle: Path, spec: Mapping[str, Any], out: Path) -> dict[str, An
 
 
 def _run_analysis(bundle: Path, spec: Mapping[str, Any], out: Path) -> dict[str, Any]:
-    from app.analysis.run import run_analysis
+    from app.analysis.run import CloudInput, PhaseCut, run_analysis
     from app.schemas.analyses import AnalysisParams
+
+    def _build_input(entry: Mapping[str, Any]) -> CloudInput:
+        inputs_dir = bundle / "inputs"
+        pc_spec = entry.get("phase_cut")
+        phase_cut = (
+            PhaseCut(
+                phase=pc_spec["phase"],
+                labels_path=inputs_dir / pc_spec["labels_file"],
+                events_path=inputs_dir / pc_spec["events_file"],
+                pre_s=pc_spec["pre_s"],
+                post_s=pc_spec["post_s"],
+                bin_size_s=pc_spec["bin_size_s"],
+            )
+            if pc_spec is not None
+            else None
+        )
+        return CloudInput(
+            seed=entry["seed"],
+            path=inputs_dir / entry["file"],
+            model_id=entry.get("model_id"),
+            phase_cut=phase_cut,
+        )
 
     with _log_to(out / "analysis.log"):
         params = AnalysisParams.model_validate(spec["params"])
         metric = spec["metric"]
         sides = {
-            side: [(entry["seed"], bundle / "inputs" / entry["file"]) for entry in entries]
+            side: [_build_input(entry) for entry in entries]
             for side, entries in spec["sides"].items()
         }
         memory_bytes, max_workers = slurm_resources()

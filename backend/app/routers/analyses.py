@@ -18,7 +18,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.data.spec import sha256_json
+from app.data.spec import ResolvedDataset, sha256_json
 from app.db import get_db
 from app.deps import get_workspace_id
 from app.models import Analysis as AnalysisRow
@@ -73,11 +73,14 @@ def model_label(m: ModelSummary) -> str:
     return " / ".join(names) or "Deleted dataset"
 
 
-def side_label(models: Sequence[ModelSummary]) -> str:
+def side_label(models: Sequence[ModelSummary], phase: str | None = None) -> str:
     names = list(dict.fromkeys(model_label(m) for m in models))
-    if len(names) > LABEL_NAMES:
-        return ", ".join(names[:LABEL_NAMES]) + f" + {len(names) - LABEL_NAMES} more"
-    return ", ".join(names)
+    base = (
+        ", ".join(names[:LABEL_NAMES]) + f" + {len(names) - LABEL_NAMES} more"
+        if len(names) > LABEL_NAMES
+        else ", ".join(names)
+    )
+    return f"{base} ({phase})" if phase else base
 
 
 def _config(m: ModelSummary) -> dict[str, str]:
@@ -144,13 +147,43 @@ def _pick(
     return out
 
 
+def _check_phase_cuttable(
+    db: Session,
+    models: Sequence[ModelSummary],
+    field: str,
+) -> None:
+    """Every model on a phase-cut side must be a single-source recording aligned to stimOn_times."""
+    snapshots = dict(
+        db.execute(
+            select(Model.id, Model.dataset_snapshot).where(Model.id.in_([m.id for m in models]))
+        ).all()
+    )
+    for m in models:
+        ds = ResolvedDataset.model_validate(snapshots[m.id])
+        if len(ds.sources) != 1:
+            raise _unprocessable(
+                "not_phase_cuttable",
+                field,
+                f"Model {model_label(m)} seed {m.params['seed']} merges {len(ds.sources)} "
+                "sources; post-training phase cutting requires a single-source model.",
+            )
+        if ds.window.align_event != "stimOn_times":
+            raise _unprocessable(
+                "not_phase_cuttable",
+                field,
+                f"Model {model_label(m)} seed {m.params['seed']} is aligned to "
+                f"{ds.window.align_event}; post-training phase cutting requires stimOn_times.",
+            )
+
+
 @router.post(BASE, response_model=Analysis, status_code=status.HTTP_201_CREATED, responses=_ERRORS)
 def create_analysis(
     experiment_id: uuid.UUID, body: AnalysisCreate, db: DbDep, workspace_id: WorkspaceDep
 ) -> Analysis:
     """Queue the comparison of the A models with the B models. 409 when an analysis has the
     name; 422 for params out of range, a model that is not a succeeded single-embedding model
-    of this experiment, a model on both sides, or a reference of another experiment."""
+    of this experiment, a model on both sides (unless comparing two distinct phases), or a
+    reference of another experiment."""
     _require_experiment(db, workspace_id, experiment_id, lock=True)
     if db.scalar(
         select(func.count()).where(
@@ -173,23 +206,37 @@ def create_analysis(
         "A": _pick(by_id, body.model_ids_a, "model_ids_a"),
         "B": _pick(by_id, body.model_ids_b, "model_ids_b"),
     }
-    if {m.id for m in sides["A"]} & {m.id for m in sides["B"]}:
+    distinct_phases = (
+        params.phase_a is not None
+        and params.phase_b is not None
+        and params.phase_a != params.phase_b
+    )
+    if {m.id for m in sides["A"]} & {m.id for m in sides["B"]} and not distinct_phases:
         raise _unprocessable("same_models", "model_ids_b", "A model cannot be on both sides")
+    if params.phase_a is not None:
+        _check_phase_cuttable(db, sides["A"], "model_ids_a")
+    if params.phase_b is not None:
+        _check_phase_cuttable(db, sides["B"], "model_ids_b")
 
     models = [*sides["A"], *sides["B"]]
     metric = params.sgw_metric({m.params.get("distance", "") for m in models})
     warnings = setting_warnings(sides["A"], sides["B"])
     params_json = params.model_dump(mode="json")
+    key_params = {
+        k: v
+        for k, v in params_json.items()
+        if not (k in ("phase_a", "phase_b") and v is None)
+    }
     keys = {side: sorted(m.key for m in found) for side, found in sides.items()}
-    key = sha256_json({"params": params_json | {"metric": metric}, **keys})
+    key = sha256_json({"params": key_params | {"metric": metric}, **keys})
     analysis = AnalysisRow(
         workspace_id=workspace_id,
         experiment_id=experiment_id,
         reference_analysis_id=body.reference_analysis_id,
         name=body.name,
         key=key,
-        label_a=side_label(sides["A"]),
-        label_b=side_label(sides["B"]),
+        label_a=side_label(sides["A"], params.phase_a),
+        label_b=side_label(sides["B"], params.phase_b),
         params=params_json,
         metric=metric,
         warnings=warnings,

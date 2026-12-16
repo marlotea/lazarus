@@ -11,6 +11,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from app.schemas.binning import Phase
 from app.schemas.runs import Status, Target
 
 AnalysisName = Annotated[
@@ -78,6 +79,16 @@ class AnalysisParams(BaseModel):
         title="Seed",
         description="Random seed for the permutations and for Max points.",
     )
+    phase_a: Phase | None = Field(
+        None,
+        title="Phase A",
+        description="If set, cut this task phase from each A embedding after training.",
+    )
+    phase_b: Phase | None = Field(
+        None,
+        title="Phase B",
+        description="If set, cut this task phase from each B embedding after training.",
+    )
 
     def sgw_metric(self, distances: set[str]) -> SgwMetric:
         """The metric for models trained with these CEBRA `distances`: `auto` is geodesic when
@@ -137,6 +148,9 @@ class AnalysisResult(Headline):
     rand_index: float | None
     mds: list[list[float]]
     mean_profiles: list[list[float]]
+    same_seed_between: float | None = None
+    n_trials_kept: list[int | None] | None = None
+    n_trials_dropped: list[int | None] | None = None
 
 
 class Analysis(BaseModel):

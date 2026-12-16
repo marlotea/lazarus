@@ -114,6 +114,7 @@ class Result:
     rand_index: float | None  # adjusted Rand index of the clusters against the sides
     mds: np.ndarray  # (n_clouds, 2)
     mean_profiles: np.ndarray  # (n_clouds, n_quantile + 1)
+    same_seed_between: float | None = None
 
     def summary(self) -> dict[str, Any]:
         """Everything but the arrays' bulk, as JSON values (the matrices are small)."""
@@ -123,6 +124,7 @@ class Result:
             "distances": self.D.tolist(),
             "sigma": self.sigma,
             "between": self.between,
+            "same_seed_between": self.same_seed_between,
             "within_a": self.within_a,
             "within_b": self.within_b,
             "within": self.within,
@@ -156,6 +158,27 @@ def _mean_pairs(D: np.ndarray, rows: np.ndarray, cols: np.ndarray | None = None)
     return float(D[np.ix_(rows, rows)][upper].mean())
 
 
+def _between_stats(
+    D: np.ndarray,
+    a: np.ndarray,
+    b: np.ndarray,
+    ids_a: Sequence[Any] | None,
+    ids_b: Sequence[Any] | None,
+) -> tuple[float, float | None]:
+    """Mean A × B distance, leaving out same-model pairs when `ids_a` and `ids_b` share any
+    id (e.g. comparing two phases of the same models); returns `(between, same_seed_between)`."""
+    block = D[np.ix_(a, b)]
+    if ids_a is None or ids_b is None:
+        return float(block.mean()), None
+    same = np.array([[ia == ib for ib in ids_b] for ia in ids_a], dtype=bool)
+    if not same.any():
+        return float(block.mean()), None
+    same_mean = float(block[same].mean())
+    diff = ~same
+    between = float(block[diff].mean()) if diff.any() else same_mean
+    return between, same_mean
+
+
 def _workers(settings: Settings, bytes_each: int) -> int:
     return max(1, min(settings.max_workers, settings.memory_bytes // max(bytes_each, 1)))
 
@@ -165,11 +188,22 @@ def compare(
     clouds_b: Sequence[np.ndarray],
     settings: Settings,
     progress: Callable[[str], None] = log.info,
+    *,
+    ids_a: Sequence[Any] | None = None,
+    ids_b: Sequence[Any] | None = None,
 ) -> Result:
     """Compare the A clouds with the B clouds, at least one of each. Raises TooLarge before any
-    work when one pair of clouds would need more than `settings.memory_bytes`."""
+    work when one pair of clouds would need more than `settings.memory_bytes`.
+
+    When `ids_a` and `ids_b` are given and share any id (comparing two phases of the same
+    models), pairs with the same id are excluded from `between` and `ratio` and their mean is
+    returned separately in `same_seed_between`."""
     if not clouds_a or not clouds_b:
         raise ValueError("Each side needs at least one cloud.")
+    if ids_a is not None and len(ids_a) != len(clouds_a):
+        raise ValueError("ids_a must have the same length as clouds_a")
+    if ids_b is not None and len(ids_b) != len(clouds_b):
+        raise ValueError("ids_b must have the same length as clouds_b")
     clouds = [*clouds_a, *clouds_b]
     sides = ["A"] * len(clouds_a) + ["B"] * len(clouds_b)
     sizes = [len(c) for c in clouds]
@@ -209,6 +243,7 @@ def compare(
 
     a = np.arange(len(clouds_a))
     b = np.arange(len(clouds_a), n)
+    between, same_seed_between = _between_stats(D, a, b, ids_a, ids_b)
     K, sigma = sgw.distance_to_rbf_median(D)
     labels = _clusters(D, settings)
     stats: dict[str, Any] = dict.fromkeys(
@@ -216,7 +251,7 @@ def compare(
     )
     stats["rand_index"] = None
     if len(a) >= 2 and len(b) >= 2:
-        stats.update(_stats(D, K, a, b, settings))
+        stats.update(_stats(D, K, a, b, settings, between))
         stats["rand_index"] = float(adjusted_rand_score(sides, labels))
     return Result(
         sides=sides,
@@ -224,7 +259,8 @@ def compare(
         D=D,
         K=K,
         sigma=float(sigma),
-        between=_mean_pairs(D, a, b),
+        between=between,
+        same_seed_between=same_seed_between,
         clusters=labels,
         mds=classical_mds(D),
         mean_profiles=np.stack([p.mean(axis=0) for p in profiles]),
@@ -233,7 +269,12 @@ def compare(
 
 
 def _stats(
-    D: np.ndarray, K: np.ndarray, a: np.ndarray, b: np.ndarray, settings: Settings
+    D: np.ndarray,
+    K: np.ndarray,
+    a: np.ndarray,
+    b: np.ndarray,
+    settings: Settings,
+    between: float,
 ) -> dict[str, Any]:
     """The noise floor, ratio and permutation test, for two or more clouds per side."""
     within_a, within_b = _mean_pairs(D, a), _mean_pairs(D, b)
@@ -248,7 +289,7 @@ def _stats(
         "within_a": within_a,
         "within_b": within_b,
         "within": within,
-        "ratio": _mean_pairs(D, a, b) / within if within > 0 else None,
+        "ratio": between / within if within > 0 else None,
         "mmd2": mmd2,
         "p_value": p_value,
         "exact": exact,

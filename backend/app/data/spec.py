@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, model_validator
 
 from app.schemas.binning import Binning, Window
 from app.schemas.cebra import CebraParams, LabelledParams
@@ -21,7 +21,7 @@ Group = Literal["A", "B"]
 
 class Source(BaseModel):
     """One session x region and the trials it trains on. Subject, lab, date and unit count are
-    catalog info for display; they are not part of the key."""
+    catalog info for display; they are not part of the key (except an explicit unit subsample)."""
 
     eid: uuid.UUID
     region: str
@@ -31,6 +31,16 @@ class Source(BaseModel):
     lab: str
     session_date: date
     n_units: int
+    unit_count: int | None = None
+    unit_seed: int | None = None
+
+    @model_validator(mode="after")
+    def _unit_subsample_pair(self) -> Source:
+        if (self.unit_count is None) != (self.unit_seed is None):
+            raise ValueError("unit_count and unit_seed must be set together")
+        if self.unit_count is not None and self.unit_count < 1:
+            raise ValueError("unit_count must be at least 1")
+        return self
 
 
 class PseudoPopulation(BaseModel):
@@ -86,15 +96,18 @@ class ResolvedDataset(BaseModel):
     @property
     def key(self) -> str:
         """sha256 of the canonical JSON of everything that determines X."""
-        sources = [
-            {
+        sources = []
+        for s in self.sources:
+            entry: dict[str, Any] = {
                 "eid": str(s.eid),
                 "region": s.region,
                 "pids": sorted(str(p) for p in s.pids),
                 "trial_ids": sorted(s.trial_ids),
             }
-            for s in self.sources
-        ]
+            if s.unit_count is not None:
+                entry["unit_count"] = s.unit_count
+                entry["unit_seed"] = s.unit_seed
+            sources.append(entry)
         sources.sort(key=lambda s: (s["eid"], s["region"]))
         return sha256_json(
             {

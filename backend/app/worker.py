@@ -24,6 +24,7 @@ import logging
 import os
 import signal
 import socket
+import tempfile
 import threading
 import time
 import traceback
@@ -37,9 +38,11 @@ from typing import Any
 from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 
-from app.analysis.run import run_analysis
+from app.analysis.phases import save_events
+from app.analysis.run import CloudInput, PhaseCut, run_analysis
 from app.data.spec import ResolvedDataset
 from app.db import SessionLocal
+from app.ibl.loaders import load_session_behaviour
 from app.models import Analysis, AnalysisModel, Model, ModelOutput, WorkerHeartbeat
 from app.pipeline.fit import Output, dataset_label, fit, preprocess_dataset
 from app.schemas.analyses import AnalysisParams
@@ -298,28 +301,108 @@ def analysis_clouds(analysis_id: uuid.UUID) -> dict[str, list[tuple[int, Path]]]
     return out
 
 
+def analysis_inputs(
+    analysis_id: uuid.UUID,
+    params: AnalysisParams,
+    events_dir: Path | None = None,
+) -> dict[str, list[CloudInput]]:
+    """Per side, `CloudInput`s for `run_analysis`, including model ids and (when `phase_a` or
+    `phase_b` is set) the labels/events files and window parameters for post-training phase
+    cutting. Event arrays are written once per session into `events_dir`."""
+    with SessionLocal() as db:
+        rows = db.execute(
+            select(
+                AnalysisModel.side,
+                AnalysisModel.seed,
+                AnalysisModel.model_id,
+                ModelOutput.embedding_path,
+                Model.dataset_snapshot,
+            )
+            .join(Model, Model.id == AnalysisModel.model_id)
+            .outerjoin(ModelOutput, ModelOutput.model_id == AnalysisModel.model_id)
+            .where(AnalysisModel.analysis_id == analysis_id)
+            .order_by(AnalysisModel.side, AnalysisModel.seed, AnalysisModel.model_id)
+        ).all()
+    paths: dict[tuple[str, int, uuid.UUID], set[str]] = defaultdict(set)
+    snapshots: dict[uuid.UUID, dict[str, Any]] = {}
+    for side, seed, model_id, path, snapshot in rows:
+        paths[side, seed, model_id].update([path] if path else [])
+        snapshots[model_id] = snapshot
+
+    written_events: dict[uuid.UUID, Path] = {}
+    out: dict[str, list[CloudInput]] = {"A": [], "B": []}
+    for (side, seed, model_id), found in paths.items():
+        if len(found) != 1:
+            raise ValueError(
+                f"Model {model_id} ({side}, seed {seed}) has {len(found)} embeddings; an "
+                "analysis needs exactly one per model."
+            )
+        emb_path = Path(found.pop())
+        phase = params.phase_a if side == "A" else params.phase_b
+        phase_cut: PhaseCut | None = None
+        if phase is not None:
+            if events_dir is None:
+                raise ValueError("events_dir is required for post-training phase cutting")
+            dataset = ResolvedDataset.model_validate(snapshots[model_id])
+            if len(dataset.sources) != 1:
+                raise ValueError(
+                    f"Model {model_id} merges {len(dataset.sources)} sources; "
+                    "post-training phase cutting requires a single-source model."
+                )
+            if dataset.window.align_event != "stimOn_times":
+                raise ValueError(
+                    f"Model {model_id} is aligned to {dataset.window.align_event}; "
+                    "post-training phase cutting requires stimOn_times."
+                )
+            eid = dataset.sources[0].eid
+            events_path = written_events.get(eid)
+            if events_path is None:
+                events_path = events_dir / f"events_{eid}.npz"
+                behaviour = load_session_behaviour(eid)
+                save_events(events_path, behaviour.trials)
+                written_events[eid] = events_path
+            labels_path = emb_path.parent / "labels.npz"
+            if not labels_path.is_file():
+                raise FileNotFoundError(
+                    f"Missing labels.npz next to {emb_path} (required for phase cutting)"
+                )
+            phase_cut = PhaseCut(
+                phase=phase,
+                labels_path=labels_path,
+                events_path=events_path,
+                pre_s=dataset.window.pre_s,
+                post_s=dataset.window.post_s,
+                bin_size_s=dataset.bin_size_ms / 1000,
+            )
+        out[side].append(
+            CloudInput(seed=seed, path=emb_path, model_id=str(model_id), phase_cut=phase_cut)
+        )
+    return out
+
+
 def _analyse(analysis: Mapping[str, Any], out_dir: Path) -> dict[str, Any]:
     params = AnalysisParams.model_validate(analysis["params"])
     metric = analysis["metric"]
-    sides = analysis_clouds(analysis["id"])
     settings = get_settings()
-    log.info(
-        "analysis %s: %s (%d models) vs %s (%d models), %s metric",
-        analysis["id"],
-        analysis["label_a"],
-        len(sides["A"]),
-        analysis["label_b"],
-        len(sides["B"]),
-        metric,
-    )
-    return run_analysis(
-        sides,
-        params,
-        metric,
-        out_dir,
-        memory_bytes=int(settings.analysis_memory_gb * 2**30),
-        max_workers=settings.analysis_threads or os.cpu_count() or 1,
-    )
+    with tempfile.TemporaryDirectory() as tmp:
+        sides = analysis_inputs(analysis["id"], params, events_dir=Path(tmp))
+        log.info(
+            "analysis %s: %s (%d models) vs %s (%d models), %s metric",
+            analysis["id"],
+            analysis["label_a"],
+            len(sides["A"]),
+            analysis["label_b"],
+            len(sides["B"]),
+            metric,
+        )
+        return run_analysis(
+            sides,
+            params,
+            metric,
+            out_dir,
+            memory_bytes=int(settings.analysis_memory_gb * 2**30),
+            max_workers=settings.analysis_threads or os.cpu_count() or 1,
+        )
 
 
 def execute_analysis(analysis: Mapping[str, Any], data_dir: Path | None = None) -> str:

@@ -2,7 +2,7 @@ import uuid
 from datetime import date, datetime
 from typing import Annotated
 
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 from app.data.ops import Operation
 from app.data.spec import Group, ResolvedDataset, Source, Summary
@@ -26,7 +26,10 @@ class SourceInfo(BaseModel):
 
     @classmethod
     def of(cls, s: Source) -> "SourceInfo":
-        return cls(**s.model_dump(exclude={"pids", "trial_ids"}), n_trials=len(s.trial_ids))
+        return cls(
+            **s.model_dump(exclude={"pids", "trial_ids", "unit_count", "unit_seed"}),
+            n_trials=len(s.trial_ids),
+        )
 
 
 def sources_of(r: ResolvedDataset) -> list[SourceInfo]:
@@ -37,6 +40,8 @@ class Pool(BaseModel):
     """Every item the experiment uses, on all its valid trials, and the binning defaults."""
 
     binning: Binning
+    rt_min_s: float | None = None
+    rt_max_s: float | None = None
     sources: list[SourceInfo]
     summary: Summary
 
@@ -44,6 +49,20 @@ class Pool(BaseModel):
 class PoolWrite(BaseModel):
     items: Annotated[list[ItemRef], Field(max_length=10000)]
     binning: Binning
+    rt_min_s: float | None = Field(None, ge=0)
+    rt_max_s: float | None = Field(None, gt=0)
+
+    @model_validator(mode="after")
+    def _rt_bounds(self) -> "PoolWrite":
+        if (self.rt_min_s is None) != (self.rt_max_s is None):
+            raise ValueError("rt_min_s and rt_max_s must be set together")
+        if (
+            self.rt_min_s is not None
+            and self.rt_max_s is not None
+            and self.rt_max_s <= self.rt_min_s
+        ):
+            raise ValueError("rt_max_s must be greater than rt_min_s")
+        return self
 
 
 class Dataset(BaseModel):

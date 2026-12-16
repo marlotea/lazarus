@@ -236,6 +236,21 @@ def _as_int(values: np.ndarray) -> np.ndarray:
     return np.nan_to_num(np.asarray(values, dtype=np.float64), nan=0.0).astype(np.int64)
 
 
+def subsample_units(
+    arrays: Mapping[str, np.ndarray], count: int, seed: int
+) -> dict[str, np.ndarray]:
+    """Keep `count` randomly chosen unit columns from `seed`, preserving column order."""
+    n_units = arrays["X"].shape[1]
+    if count < 1 or count > n_units:
+        raise ValueError(f"Cannot subsample {count} units from {n_units}")
+    cols = np.sort(np.random.default_rng(seed).choice(n_units, size=count, replace=False))
+    out = dict(arrays)
+    out["X"] = arrays["X"][:, cols]
+    out["unit_pid"] = arrays["unit_pid"][cols]
+    out["unit_cluster_id"] = arrays["unit_cluster_id"][cols]
+    return out
+
+
 # --- cache ------------------------------------------------------------------------------
 
 
@@ -264,19 +279,27 @@ def preprocess_hash(
     pids: Iterable[uuid.UUID | str],
     params: Binning | Mapping[str, Any],
     trial_ids: Iterable[int],
+    *,
+    unit_count: int | None = None,
+    unit_seed: int | None = None,
 ) -> str:
-    """SHA-256 of (eid, region, sorted pids, binning, sorted trial ids)."""
+    """SHA-256 of (eid, region, sorted pids, binning, sorted trial ids[, unit subsample])."""
+    if (unit_count is None) != (unit_seed is None):
+        raise ValueError("unit_count and unit_seed must be set together")
     if not isinstance(params, Binning):
         params = Binning.model_validate(params)
-    return sha256_of(
-        {
-            "eid": str(eid),
-            "region": region,
-            "pids": sorted(str(p) for p in pids),
-            "preprocess": params.model_dump(mode="json"),
-            "trial_ids": sorted(int(t) for t in trial_ids),
-        }
-    )
+    key: dict[str, Any] = {
+        "eid": str(eid),
+        "region": region,
+        "pids": sorted(str(p) for p in pids),
+        "preprocess": params.model_dump(mode="json"),
+        "trial_ids": sorted(int(t) for t in trial_ids),
+    }
+    if unit_count is not None:
+        assert unit_seed is not None
+        key["unit_count"] = int(unit_count)
+        key["unit_seed"] = int(unit_seed)
+    return sha256_of(key)
 
 
 def preprocess_item(
@@ -286,27 +309,49 @@ def preprocess_item(
     trial_ids: Iterable[int],
     params: Binning | Mapping[str, Any],
     data_dir: Path | None = None,
+    *,
+    unit_count: int | None = None,
+    unit_seed: int | None = None,
 ) -> Path:
     """Write the npz of one item on the given trials (stacked in trial order) and return its
     path, reusing it if it already exists. Data comes from IBL, or from the fake recording
     with IBL_FAKE=1."""
+    if (unit_count is None) != (unit_seed is None):
+        raise ValueError("unit_count and unit_seed must be set together")
     if not isinstance(params, Binning):
         params = Binning.model_validate(params)
     pids = sorted(str(p) for p in pids)
     trial_ids = sorted(int(t) for t in trial_ids)
     root = (data_dir or get_settings().data_dir) / "preprocess"
-    path = root / f"{preprocess_hash(eid, region, pids, params, trial_ids)}.npz"
+    digest = preprocess_hash(
+        eid, region, pids, params, trial_ids, unit_count=unit_count, unit_seed=unit_seed
+    )
+    path = root / f"{digest}.npz"
     if path.is_file():
         log.info("preprocess cache hit %s", path)
         return path
 
-    log.info(
-        "preprocessing %s %s (pids %s, %d trials)", eid, region, ", ".join(pids), len(trial_ids)
-    )
-    probes = load_item_units(eid, region, pids)
-    behaviour = load_session_behaviour(eid)
-    wheel = wheel_velocity(behaviour.wheel_times, behaviour.wheel_position)
-    arrays = build_group(probes, behaviour, trial_ids, params, wheel)
+    arrays: dict[str, np.ndarray] | None = None
+    if unit_count is not None:
+        full_path = root / f"{preprocess_hash(eid, region, pids, params, trial_ids)}.npz"
+        if full_path.is_file():
+            log.info(
+                "subsampling %d units (seed %d) from cached %s", unit_count, unit_seed, full_path
+            )
+            arrays = load_preprocessed(full_path)
+
+    if arrays is None:
+        log.info(
+            "preprocessing %s %s (pids %s, %d trials)", eid, region, ", ".join(pids), len(trial_ids)
+        )
+        probes = load_item_units(eid, region, pids)
+        behaviour = load_session_behaviour(eid)
+        wheel = wheel_velocity(behaviour.wheel_times, behaviour.wheel_position)
+        arrays = build_group(probes, behaviour, trial_ids, params, wheel)
+
+    if unit_count is not None:
+        assert unit_seed is not None
+        arrays = subsample_units(arrays, unit_count, unit_seed)
 
     save_npz(path, arrays)
     log.info("%d rows x %d units", *arrays["X"].shape)

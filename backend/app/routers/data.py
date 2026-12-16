@@ -90,7 +90,13 @@ def experiment_data(db: Session, experiment_id: uuid.UUID) -> ExperimentData:
     pool = db.get(Pool, experiment_id)
     assert pool is not None
     return ExperimentData(
-        pool=PoolOut(binning=binning_of(pool), sources=sources_of(root), summary=root.summary()),
+        pool=PoolOut(
+            binning=binning_of(pool),
+            rt_min_s=pool.rt_min_s,
+            rt_max_s=pool.rt_max_s,
+            sources=sources_of(root),
+            summary=root.summary(),
+        ),
         datasets=[_dataset_out(d, resolved[d.id]) for d in _tree_order(datasets)],
     )
 
@@ -244,19 +250,23 @@ def save_pool(
     items = list(dict.fromkeys((i.eid, i.region) for i in body.items))
     if items:
         _require_in_catalog(db, items)
-    missing = sessions_without_trials(db, {e for e, _ in items})
+    missing = sessions_without_trials(
+        db, {e for e, _ in items}, rt_min_s=body.rt_min_s, rt_max_s=body.rt_max_s
+    )
     db.rollback()  # end the read transaction before the (possibly slow) trial loading
     try:
-        loaded = load_trials(missing)
+        loaded = load_trials(missing, rt_min_s=body.rt_min_s, rt_max_s=body.rt_max_s)
     except Exception as exc:  # network, missing dataset, unknown fake eid
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"Could not load trials: {exc}") from exc
 
     exp = _require_experiment(db, workspace_id, experiment_id, lock=True)
-    save_trials(db, loaded)
+    save_trials(db, loaded, rt_min_s=body.rt_min_s, rt_max_s=body.rt_max_s)
     pool = db.get(Pool, experiment_id)
     assert pool is not None
     for field, value in body.binning.model_dump().items():
         setattr(pool, field, value)
+    pool.rt_min_s = body.rt_min_s
+    pool.rt_max_s = body.rt_max_s
     db.execute(delete(PoolItem).where(PoolItem.experiment_id == experiment_id))
     db.add_all(PoolItem(experiment_id=experiment_id, eid=e, region=r) for e, r in items)
     _check_descendants(db, experiment_id, None)

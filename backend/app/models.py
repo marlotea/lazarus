@@ -57,6 +57,19 @@ class IblSession(Base):
     synced_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=NOW)
 
 
+class IblSessionTrialFilter(Base):
+    """Per-session cached valid trial ids under a reaction-time filter."""
+
+    __tablename__ = "ibl_session_trial_filters"
+
+    eid: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("ibl_sessions.eid", ondelete="CASCADE"), primary_key=True
+    )
+    rt_min_s: Mapped[float] = mapped_column(Double, primary_key=True)
+    rt_max_s: Mapped[float] = mapped_column(Double, primary_key=True)
+    trial_ids: Mapped[list[int]] = mapped_column(ARRAY(Integer))
+
+
 class IblSessionRegion(Base):
     __tablename__ = "ibl_session_regions"
 
@@ -91,6 +104,8 @@ class Pool(Base):
     align_event: Mapped[str] = mapped_column(Text, server_default=text("'stimOn_times'"))
     pre_s: Mapped[float] = mapped_column(Double, server_default=text("0.5"))
     post_s: Mapped[float] = mapped_column(Double, server_default=text("1.0"))
+    rt_min_s: Mapped[float | None] = mapped_column(Double)
+    rt_max_s: Mapped[float | None] = mapped_column(Double)
 
 
 class PoolItem(Base):
@@ -278,7 +293,7 @@ class AnalysisModel(Base):
     model_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("models.id"), primary_key=True
     )
-    side: Mapped[str] = mapped_column(Text)  # 'A' | 'B'
+    side: Mapped[str] = mapped_column(Text, primary_key=True)  # 'A' | 'B'
     seed: Mapped[int] = mapped_column(BigInteger)
 
 

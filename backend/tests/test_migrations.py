@@ -348,7 +348,11 @@ def test_0003_converts_comparisons_to_datasets_and_runs_to_models(scratch):
     outputs = db.execute("select embedding_path from model_outputs").fetchall()
     assert len(outputs) == 8
 
-    # The resolver, on the converted tree, keys groups A and B exactly as r1's models.
+    # Apply subsequent schema migrations so the current ORM can query the converted tree,
+    # and check that the resolver still keys groups A and B exactly as r1's models.
+    for path in sorted(MIGRATIONS.glob("*.sql")):
+        if path.name > "0003_datasets_models.sql":
+            migrate(db, path.name)
     url = make_url(get_settings().database_url).set(database=db.info.dbname)
     engine = create_engine(url)
     try:

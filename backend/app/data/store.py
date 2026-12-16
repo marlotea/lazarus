@@ -7,12 +7,21 @@ from collections import defaultdict
 from collections.abc import Iterable
 
 from sqlalchemy import select, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.data.ops import OPERATION, Assignment
 from app.data.resolve import Node, pool_root, resolve_tree
 from app.data.spec import ResolvedDataset, Source
-from app.models import Dataset, IblSession, IblSessionRegion, Pool, PoolItem, TrialSplit
+from app.models import (
+    Dataset,
+    IblSession,
+    IblSessionRegion,
+    IblSessionTrialFilter,
+    Pool,
+    PoolItem,
+    TrialSplit,
+)
 from app.pipeline.splits import load_session_trials
 from app.schemas.binning import Binning
 
@@ -37,25 +46,54 @@ def binning_of(pool: Pool) -> Binning:
 def load_root(db: Session, experiment_id: uuid.UUID) -> ResolvedDataset:
     pool = db.get(Pool, experiment_id)
     assert pool is not None, "every experiment has a pool"
-    rows = db.execute(
-        select(
-            PoolItem.eid,
-            PoolItem.region,
-            IblSessionRegion.pids,
-            IblSessionRegion.n_good_units,
-            IblSession.subject,
-            IblSession.lab,
-            IblSession.session_date,
-            IblSession.valid_trial_ids,
+    if pool.rt_min_s is None:
+        stmt = (
+            select(
+                PoolItem.eid,
+                PoolItem.region,
+                IblSessionRegion.pids,
+                IblSessionRegion.n_good_units,
+                IblSession.subject,
+                IblSession.lab,
+                IblSession.session_date,
+                IblSession.valid_trial_ids.label("trial_ids"),
+            )
+            .join(
+                IblSessionRegion,
+                (IblSessionRegion.eid == PoolItem.eid)
+                & (IblSessionRegion.region == PoolItem.region),
+            )
+            .join(IblSession, IblSession.eid == PoolItem.eid)
+            .where(PoolItem.experiment_id == experiment_id)
         )
-        .join(
-            IblSessionRegion,
-            (IblSessionRegion.eid == PoolItem.eid) & (IblSessionRegion.region == PoolItem.region),
+    else:
+        stmt = (
+            select(
+                PoolItem.eid,
+                PoolItem.region,
+                IblSessionRegion.pids,
+                IblSessionRegion.n_good_units,
+                IblSession.subject,
+                IblSession.lab,
+                IblSession.session_date,
+                IblSessionTrialFilter.trial_ids.label("trial_ids"),
+            )
+            .join(
+                IblSessionRegion,
+                (IblSessionRegion.eid == PoolItem.eid)
+                & (IblSessionRegion.region == PoolItem.region),
+            )
+            .join(IblSession, IblSession.eid == PoolItem.eid)
+            .outerjoin(
+                IblSessionTrialFilter,
+                (IblSessionTrialFilter.eid == PoolItem.eid)
+                & (IblSessionTrialFilter.rt_min_s == pool.rt_min_s)
+                & (IblSessionTrialFilter.rt_max_s == pool.rt_max_s),
+            )
+            .where(PoolItem.experiment_id == experiment_id)
         )
-        .join(IblSession, IblSession.eid == PoolItem.eid)
-        .where(PoolItem.experiment_id == experiment_id)
-    ).all()
-    missing = sorted({r.eid for r in rows if r.valid_trial_ids is None})
+    rows = db.execute(stmt).all()
+    missing = sorted({r.eid for r in rows if r.trial_ids is None})
     if missing:
         raise TrialsNotLoaded(missing)
     sources = [
@@ -63,7 +101,7 @@ def load_root(db: Session, experiment_id: uuid.UUID) -> ResolvedDataset:
             eid=r.eid,
             region=r.region,
             pids=r.pids,
-            trial_ids=r.valid_trial_ids,
+            trial_ids=r.trial_ids,
             subject=r.subject,
             lab=r.lab,
             session_date=r.session_date,
@@ -115,30 +153,84 @@ def resolve_experiment(
     return root, datasets, resolve_tree(root, nodes)
 
 
-def sessions_without_trials(db: Session, eids: Iterable[uuid.UUID]) -> list[uuid.UUID]:
-    return list(
+def sessions_without_trials(
+    db: Session,
+    eids: Iterable[uuid.UUID],
+    *,
+    rt_min_s: float | None = None,
+    rt_max_s: float | None = None,
+) -> list[uuid.UUID]:
+    eid_list = list(dict.fromkeys(eids))
+    if not eid_list:
+        return []
+    if rt_min_s is None:
+        return list(
+            db.scalars(
+                select(IblSession.eid).where(
+                    IblSession.eid.in_(eid_list), IblSession.valid_trial_ids.is_(None)
+                )
+            )
+        )
+    assert rt_max_s is not None
+    cached = set(
         db.scalars(
-            select(IblSession.eid).where(
-                IblSession.eid.in_(list(eids)), IblSession.valid_trial_ids.is_(None)
+            select(IblSessionTrialFilter.eid).where(
+                IblSessionTrialFilter.eid.in_(eid_list),
+                IblSessionTrialFilter.rt_min_s == rt_min_s,
+                IblSessionTrialFilter.rt_max_s == rt_max_s,
             )
         )
     )
+    return [eid for eid in eid_list if eid not in cached]
 
 
-def load_trials(eids: Iterable[uuid.UUID]) -> dict[uuid.UUID, tuple[int, list[int]]]:
+def load_trials(
+    eids: Iterable[uuid.UUID],
+    *,
+    rt_min_s: float | None = None,
+    rt_max_s: float | None = None,
+) -> dict[uuid.UUID, tuple[int, list[int]]]:
     """(trial count, valid trial ids) per session, from IBL (or the fake sessions). Slow for
     real data, so call it outside any lock. Raises on a session that cannot load."""
     out = {}
     for eid in eids:
-        trials = load_session_trials(eid)
+        trials = load_session_trials(eid, rt_min_s=rt_min_s, rt_max_s=rt_max_s)
         out[eid] = (trials.n_trials, trials.valid_ids.tolist())
     return out
 
 
-def save_trials(db: Session, loaded: dict[uuid.UUID, tuple[int, list[int]]]) -> None:
+def save_trials(
+    db: Session,
+    loaded: dict[uuid.UUID, tuple[int, list[int]]],
+    *,
+    rt_min_s: float | None = None,
+    rt_max_s: float | None = None,
+) -> None:
+    if rt_min_s is None:
+        for eid, (n_trials, valid) in loaded.items():
+            db.execute(
+                update(IblSession)
+                .where(IblSession.eid == eid)
+                .values(n_trials=n_trials, valid_trial_ids=valid)
+            )
+        return
+    assert rt_max_s is not None
     for eid, (n_trials, valid) in loaded.items():
         db.execute(
             update(IblSession)
-            .where(IblSession.eid == eid)
-            .values(n_trials=n_trials, valid_trial_ids=valid)
+            .where(IblSession.eid == eid, IblSession.n_trials.is_(None))
+            .values(n_trials=n_trials)
+        )
+        stmt = insert(IblSessionTrialFilter).values(
+            eid=eid, rt_min_s=rt_min_s, rt_max_s=rt_max_s, trial_ids=valid
+        )
+        db.execute(
+            stmt.on_conflict_do_update(
+                index_elements=[
+                    IblSessionTrialFilter.eid,
+                    IblSessionTrialFilter.rt_min_s,
+                    IblSessionTrialFilter.rt_max_s,
+                ],
+                set_={"trial_ids": stmt.excluded.trial_ids},
+            )
         )

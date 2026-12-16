@@ -110,7 +110,16 @@ def _multi_session(
 def preprocess_dataset(dataset: ResolvedDataset, data_dir: Path) -> list[Path]:
     """One preprocessed npz per source, in source order (cached under `data_dir`)."""
     return [
-        preprocess_item(s.eid, s.region, s.pids, s.trial_ids, dataset.binning, data_dir)
+        preprocess_item(
+            s.eid,
+            s.region,
+            s.pids,
+            s.trial_ids,
+            dataset.binning,
+            data_dir,
+            unit_count=s.unit_count,
+            unit_seed=s.unit_seed,
+        )
         for s in dataset.sources
     ]
 

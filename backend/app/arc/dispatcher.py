@@ -25,11 +25,12 @@ from app.data.spec import ResolvedDataset
 from app.db import SessionLocal
 from app.models import Analysis, Model
 from app.pipeline.fit import Output, preprocess_dataset
+from app.schemas.analyses import AnalysisParams
 from app.settings import Settings, get_settings
 from app.worker import (
     ERROR_CHARS,
     RESTARTED,
-    analysis_clouds,
+    analysis_inputs,
     finish_analysis,
     finish_model,
     record_output,
@@ -135,21 +136,41 @@ class Dispatcher:
         return dict(row) if row is not None else None
 
     def bundle_analysis(self, analysis: dict[str, Any]) -> tuple[Path, JobPaths]:
-        """Gather embeddings and write `DATA_DIR/arc/analyses/<id>/`: job.json, inputs,
-        submit.sh (CPU job under `ARC_ACCOUNT`)."""
+        """Gather embeddings (plus labels and event times when cutting phases) and write
+        `DATA_DIR/arc/analyses/<id>/`: job.json, inputs, submit.sh (CPU job under
+        `ARC_ACCOUNT`)."""
         s = self.settings
         analysis_id = str(analysis["id"])
         local = s.data_dir / "arc" / "analyses" / analysis_id
         shutil.rmtree(local, ignore_errors=True)
-        (local / "inputs").mkdir(parents=True)
-        sides = analysis_clouds(analysis["id"])
-        bundled: dict[str, list[tuple[int, str]]] = {}
+        inputs_dir = local / "inputs"
+        inputs_dir.mkdir(parents=True)
+        params = AnalysisParams.model_validate(analysis["params"])
+        sides = analysis_inputs(analysis["id"], params, events_dir=inputs_dir)
+        bundled: dict[str, list[dict[str, Any]]] = {}
         for side, entries in sides.items():
             bundled[side] = []
-            for i, (seed, path) in enumerate(entries):
-                name = f"{side}_{i:03d}_{path.name}"
-                shutil.copy2(path, local / "inputs" / name)
-                bundled[side].append((seed, name))
+            for i, item in enumerate(entries):
+                name = f"{side}_{i:03d}_{item.path.name}"
+                shutil.copy2(item.path, inputs_dir / name)
+                entry: dict[str, Any] = {
+                    "seed": item.seed,
+                    "file": name,
+                    "model_id": item.model_id,
+                }
+                if item.phase_cut is not None:
+                    pc = item.phase_cut
+                    labels_name = f"{side}_{i:03d}_{pc.labels_path.name}"
+                    shutil.copy2(pc.labels_path, inputs_dir / labels_name)
+                    entry["phase_cut"] = {
+                        "phase": pc.phase,
+                        "labels_file": labels_name,
+                        "events_file": pc.events_path.name,
+                        "pre_s": pc.pre_s,
+                        "post_s": pc.post_s,
+                        "bin_size_s": pc.bin_size_s,
+                    }
+                bundled[side].append(entry)
         job.write_analysis_job(local, analysis, bundled)
         paths = JobPaths(s.arc_dir, analysis_id, "analyses")
         script = slurm.batch_script(
