@@ -29,7 +29,7 @@ class FakeSession:
     subject: str
     lab: str
     session_date: date
-    n_trials: int  # for later milestones (splits); catalog sync leaves n_trials null
+    n_trials: int  # used by splits; catalog sync leaves n_trials null
     regions: dict[str, int]  # Beryl acronym -> good-unit count
     pids: tuple[uuid.UUID, ...]  # probes in this session
     region_pids: dict[str, tuple[uuid.UUID, ...]]  # probes that cross each region

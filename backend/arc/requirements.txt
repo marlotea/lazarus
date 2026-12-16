@@ -1,0 +1,14 @@
+# What `python -m app.arc.job` needs on Sockeye (versions as in uv.lock). Install into
+# /arc/project/<alloc>/lazarus/venv; see docs/arc.md.
+cebra==0.6.1
+# torch from the CUDA 12.6 build: the default (CUDA 13) wheel has no kernels for
+# Sockeye's GPUs ("no kernel image is available for execution on the device").
+--extra-index-url https://download.pytorch.org/whl/cu126
+torch==2.14.1+cu126
+numpy==2.4.6
+scipy==1.17.1
+scikit-learn==1.9.1
+pydantic==2.14.3
+pydantic-settings==2.16.3
+pot==0.9.7.post1
+hdbscan==0.8.44

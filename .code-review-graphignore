@@ -1,0 +1,2 @@
+# Generated from the API's OpenAPI schema by `make types`
+frontend/lib/api-types.ts

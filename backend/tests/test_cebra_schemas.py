@@ -3,13 +3,13 @@
 import pytest
 from pydantic import ValidationError
 
+from app.schemas.binning import Binning
 from app.schemas.cebra import (
     PARAMS_BY_MODE,
     BehaviourParams,
     HybridParams,
     TimeParams,
 )
-from app.schemas.preprocess import PreprocessParams
 
 SHARED = {
     "model_architecture": "offset10-model",
@@ -108,19 +108,18 @@ def test_labels():
         BehaviourParams(discrete_label=["choice", "feedback"])
 
 
-def test_preprocess_defaults_and_lock():
-    p = PreprocessParams()
+def test_binning_defaults_and_bounds():
+    p = Binning()
     assert p.model_dump() == {
         "bin_size_ms": 20,
         "align_event": "stimOn_times",
-        "window_pre_s": 0.5,
-        "window_post_s": 1.0,
-        "good_units_only": True,
+        "pre_s": 0.5,
+        "post_s": 1.0,
     }
     with pytest.raises(ValidationError):
-        PreprocessParams(good_units_only=False)
+        Binning(good_units_only=True)
     with pytest.raises(ValidationError):
-        PreprocessParams(align_event="goCue_times")
+        Binning(align_event="goCue_times")
     with pytest.raises(ValidationError) as info:
-        PreprocessParams(bin_size_ms=100, window_pre_s=0, window_post_s=0.05)
-    assert info.value.errors()[0]["ctx"] == {"field": "window_post_s"}
+        Binning(bin_size_ms=100, pre_s=0, post_s=0.05)
+    assert info.value.errors()[0]["ctx"] == {"field": "post_s"}

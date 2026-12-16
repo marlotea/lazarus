@@ -21,8 +21,14 @@ next-env.d.ts
 # Data
 data/
 !frontend/components/data/
+!backend/app/data/
 results/
 
 # OS / tools
 .DS_Store
-.claude/
+.claude/*
+!.claude/settings.json
+!.claude/skills/
+
+# code-review-graph database (rebuilt locally by `make graph`)
+.code-review-graph/
