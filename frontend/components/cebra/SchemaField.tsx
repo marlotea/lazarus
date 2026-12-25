@@ -31,16 +31,11 @@ type Props<T extends FieldValues> = {
   /** The property's JSON Schema. Label = `title`, hint = `description`. */
   schema: JsonSchema;
   control: Control<T>;
-  disabled?: boolean;
 };
 
-/**
- * One form field rendered from a JSON Schema property: integer or number -> number input
- * with min, max and step; string enum -> Select; array of enum -> checkbox group; nullable
- * enum -> Select with "None"; boolean -> Checkbox. The initial value is the form's default
- * (see `initialValue`). Unknown schema shapes throw outside production so gaps show early.
- */
-export function SchemaField<T extends FieldValues>({ name, schema, control, disabled }: Props<T>) {
+/** One form field rendered from a JSON Schema property. Unknown schema shapes throw outside
+ *  production so gaps show early. */
+export function SchemaField<T extends FieldValues>({ name, schema, control }: Props<T>) {
   const kind = fieldKind(schema);
   const title = schema.title ?? name;
   const groupId = useId();
@@ -75,7 +70,6 @@ export function SchemaField<T extends FieldValues>({ name, schema, control, disa
                   max={kind.max}
                   step={kind.step}
                   className="font-mono text-xs"
-                  disabled={disabled}
                   {...field}
                   value={(field.value as string | null) ?? ""}
                 />
@@ -103,7 +97,6 @@ export function SchemaField<T extends FieldValues>({ name, schema, control, disa
                 <Select
                   value={value}
                   onValueChange={(v) => field.onChange(nullable && v === NONE ? null : v)}
-                  disabled={disabled}
                   name={field.name}
                 >
                   <FormControl>
@@ -164,7 +157,6 @@ export function SchemaField<T extends FieldValues>({ name, schema, control, disa
                           onCheckedChange={(v) => toggle(o, v === true)}
                           onBlur={field.onBlur}
                           ref={i === 0 ? field.ref : undefined}
-                          disabled={disabled}
                           aria-invalid={!!fieldState.error}
                         />
                         <Label
@@ -199,7 +191,7 @@ export function SchemaField<T extends FieldValues>({ name, schema, control, disa
                     onCheckedChange={(v) => field.onChange(v === true)}
                     onBlur={field.onBlur}
                     ref={field.ref}
-                    disabled={disabled || kind.locked}
+                    disabled={kind.locked}
                   />
                 </FormControl>
                 <FormLabel className="font-normal">{title}</FormLabel>

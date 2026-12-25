@@ -39,7 +39,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
         {children}
-        <Toaster theme="light" position="bottom-right" />
+        <Toaster theme="light" position="bottom-center" />
       </TooltipProvider>
     </QueryClientProvider>
   );

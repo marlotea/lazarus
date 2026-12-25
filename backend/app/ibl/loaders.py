@@ -4,7 +4,7 @@ The return types are plain numpy containers, so `app.pipeline.preprocess` treats
 fake data the same way. Heavy IBL imports (brainbox, iblatlas) happen inside the real-data
 functions only, so importing this module stays cheap.
 
-Real path (checked against the public server in M7):
+Real path:
 
 1. For each pid: `SpikeSortingLoader(pid=pid, one=one, atlas=AllenAtlas())`,
    `load_spike_sorting()`, then `merge_clusters(...)`.

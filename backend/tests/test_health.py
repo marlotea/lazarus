@@ -1,4 +1,4 @@
-"""M1 checks. Needs the local database: `make db && make db-reset`."""
+"""Needs the local database: `make db && make db-reset`."""
 
 from fastapi.testclient import TestClient
 from sqlalchemy import select

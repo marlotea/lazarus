@@ -3,7 +3,7 @@
 `CebraParams` holds the fields every mode shares. Each mode subclasses it and pins the CEBRA
 arguments that define the mode (`conditional`, `hybrid`) as class constants, so they are not
 model fields: they never appear in the JSON Schema the form is built from, are never stored
-in `runs.params`, and a client cannot send them (`extra="forbid"`). `cebra_kwargs()` adds
+in `models.params`, and a client cannot send them (`extra="forbid"`). `cebra_kwargs()` adds
 them back when the worker builds `cebra.CEBRA(...)`.
 
 Field `title`, `description`, defaults and bounds are what the New run form shows. Fields
@@ -21,7 +21,9 @@ from pydantic_core import PydanticCustomError
 Mode = Literal["time", "behaviour", "hybrid"]
 ModelArchitecture = Literal["offset10-model", "offset5-model", "offset36-model"]
 Distance = Literal["cosine", "euclidean"]
-ContinuousLabel = Literal["wheel_velocity", "signed_contrast"]
+# time_in_trial is the bin centre relative to the align event. It is the one label every
+# session shares row for row, so it is also what a merged dataset can align sessions by.
+ContinuousLabel = Literal["time_in_trial", "wheel_velocity", "signed_contrast"]
 DiscreteLabel = Literal["choice", "feedback"]
 
 LABELS_GROUP = {"x-group": "labels"}
@@ -112,7 +114,6 @@ class LabelledParams(CebraParams):
         description="Behaviour variables used as continuous labels.",
         json_schema_extra=LABELS_GROUP,
     )
-    # CEBRA accepts at most one discrete label, so this is a single value.
     discrete_label: DiscreteLabel | None = Field(
         None,
         title="Discrete label",
@@ -176,8 +177,8 @@ class CebraModeSchemas(BaseModel):
 
 
 class CebraSchema(BaseModel):
-    """JSON Schema of each mode's params and of the preprocessing params. Property order is
-    the order the form and the runs table use."""
+    """JSON Schema of each mode's params and of the pool's binning. Property order is the order
+    the forms and the model tables use."""
 
     modes: CebraModeSchemas
-    preprocess: JsonSchema
+    binning: JsonSchema
